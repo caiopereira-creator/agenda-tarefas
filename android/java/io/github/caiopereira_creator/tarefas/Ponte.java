@@ -50,6 +50,7 @@ final class Ponte {
                         .put("ultimaSync", e.optLong("ultimaSync"))
                         .put("situacao", Sincronizador.situacao)
                         .put("resumo", e.optString("resumo"))
+                        .put("toques", e.has("toques") ? e.getJSONObject("toques") : new JSONObject())
                         .put("permissoes", new JSONObject()
                                 .put("notificacoes", PrincipalActivity.notificacoesLiberadas(c))
                                 .put("telaCheia", PrincipalActivity.telaCheiaLiberada(c))
@@ -215,9 +216,22 @@ final class Ponte {
         }
     }
 
+    /** Abre a lista de sons do celular para escolher o toque de reunião ou de tarefa importante. */
     @JavascriptInterface
-    public void testar() {
-        Agendador.testar(c, 10_000L);
+    public void trocarToque(final String qual) {
+        tela.runOnUiThread(new Runnable() {
+            @Override public void run() { tela.trocarToque(qual); }
+        });
+    }
+
+    @JavascriptInterface
+    public void toquePadrao(String qual) {
+        Toques.voltarAoPadrao(c, qual);
+    }
+
+    @JavascriptInterface
+    public void testar(String toque) {
+        Agendador.testar(c, toque, 10_000L);
     }
 
     @JavascriptInterface

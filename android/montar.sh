@@ -13,11 +13,13 @@ ferramentas=$(ls -d "$ANDROID_HOME"/build-tools/36.* | sort -V | tail -1)
 plataforma=$ANDROID_HOME/platforms/android-36/android.jar
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
-mkdir -p "$t/assets/web" "$t/java" "$t/classes" "$t/dex"
+mkdir -p "$t/assets/web" "$t/java" "$t/classes" "$t/dex" "$t/res/raw"
 
-# As telas são as mesmas do webapp; o modo sem internet e o manifesto só servem no navegador.
+# As telas são as mesmas do webapp; o modo sem internet, o relógio e o manifesto só servem no navegador.
 cp -r ../web/index.html ../web/estilo.css ../web/*.js ../web/icones "$t/assets/web/"
-rm "$t/assets/web/sw.js"
+rm "$t/assets/web/sw.js" "$t/assets/web/relogio.js"
+cp -r res/. "$t/res/"
+cp ../web/sons/*.ogg "$t/res/raw/" # os mesmos toques do webapp
 cp AndroidManifest.xml "$t/AndroidManifest.xml"
 if [[ -n "$teste" ]]; then
   aviso=$(sed -n 's/.*"publica": "\([^"]*\)".*/\1/p' ../testes/chave-de-teste.json)
@@ -25,7 +27,7 @@ if [[ -n "$teste" ]]; then
   sed -i 's/usesCleartextTraffic="false"/usesCleartextTraffic="true"/' "$t/AndroidManifest.xml"
 fi
 
-"$ferramentas/aapt2" compile --dir res -o "$t/res.zip"
+"$ferramentas/aapt2" compile --dir "$t/res" -o "$t/res.zip"
 "$ferramentas/aapt2" link -o "$t/base.apk" -I "$plataforma" --manifest "$t/AndroidManifest.xml" --java "$t/java" -A "$t/assets" \
   --min-sdk-version 26 --target-sdk-version 36 ${teste:+--debug-mode} --version-code "$versao" --version-name "1.$versao" "$t/res.zip"
 javac -encoding UTF-8 -Xlint:-options -source 8 -target 8 -bootclasspath "$plataforma" -d "$t/classes" $(find java "$t/java" -name '*.java')

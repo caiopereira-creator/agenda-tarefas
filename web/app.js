@@ -123,6 +123,7 @@
   }
 
   let apagarRecado;
+  window.recadoDoAndroid = recado;
   function recado(texto) {
     const r = $('#recado');
     r.textContent = texto;
@@ -462,12 +463,13 @@
       prazoData: (pontual && ($('#f-prazo-data').value || (prazoHora && data))) || null, prazoHora,
     };
     if (!data) return '';
-    if (!t.hora && !t.prazoData) return reuniao ? '' : 'Sem horário, não tem alarme.';
     const ultima = [data, t.prazoData || data, hoje].sort().pop();
     const avisos = R.avisosEntre({ tarefas: reuniao ? [] : [t], reunioes: reuniao ? [t] : [], feitas: new Set() }, agora, R.instante(ultima, '23:59') + 45 * 24 * 60 * R.MINUTO);
-    const doPrazo = (a) => a.tipo.startsWith('prazo');
+    const doPrazo = avisos.filter((a) => a.tipo.startsWith('prazo'));
+    const dela = avisos.filter((a) => !doPrazo.includes(a));
+    const passou = pontual && !t.hora && dela.length && dela[0].dia > R.diaValido(t, data); // anotada para hoje depois das 8
     const frase = (comeco, lista, fim) => (lista.length ? `${comeco} ${t.frequencia ? '' : `${relativa(lista[0].dia)} `}${juntar(lista.filter((a) => a.evento === lista[0].evento).map((a) => `às ${R.horaDe(a.instante)}`))}${fim}.` : '');
-    return [frase('Toca', avisos.filter((a) => !doPrazo(a)), link ? ', com o botão Entrar' : ''), frase(t.hora ? 'No prazo, toca' : 'Toca', avisos.filter(doPrazo), '')].filter(Boolean).join(' ');
+    return [frase(passou ? 'Se não for concluída antes, toca' : 'Toca', dela, link ? ', com o botão Entrar' : ''), frase(dela.length ? 'No prazo, toca' : 'Toca', doPrazo, '')].filter(Boolean).join(' ');
   }
   function caiEmFeriado(t, data, oque) { // "25/12 é feriado (Natal). A tarefa fica para sáb 26/12."
     const para = data && R.diaValido(t, data);
@@ -777,20 +779,30 @@
         recado(ev.target.value ? `Resumo da manhã às ${ev.target.value}` : 'Resumo da manhã desligado');
       } });
       campo.value = Dados.resumo;
-      secoes.push(el('section', null, el('h3', null, 'Resumo da manhã'),
-        el('p', { class: 'ajuda' }, 'Uma notificação com as reuniões e tarefas do dia. Deixe vazio para não receber.'),
-        el('label', { class: 'campo' }, 'Horário', campo)),
-      el('section', null, el('h3', null, 'Alarme'),
-        el('p', { class: 'ajuda' }, 'Confira se o celular toca e abre a tela do alarme. Toque no botão e bloqueie o celular.'),
-        el('button', { onclick: () => { Dados.testarAlarme(); $('#ajustes').close(); recado('Toca em 10 segundos. Bloqueie o celular.'); } }, 'Testar em 10 segundos')));
+      const toque = (qual, nome, padrao, depois) => {
+        const escolhido = Dados.toques[qual];
+        return el('section', null, el('h3', null, nome), el('p', { class: 'ajuda' }, escolhido ? escolhido.nome : padrao),
+          el('div', { class: 'acoes' },
+            el('button', { onclick: () => Dados.trocarToque(qual) }, 'Trocar'),
+            el('button', { onclick: () => { Dados.testarAlarme(qual); $('#ajustes').close(); recado('Toca em 10 segundos. Bloqueie o celular.'); } }, 'Testar'),
+            escolhido ? el('button', { 'aria-label': 'Voltar ao som padrão', onclick: () => { Dados.toquePadrao(qual); desenharAjustes(); } }, 'Padrão') : null), depois);
+      };
+      secoes.push(toque('reuniao', 'Toque da reunião', 'Sino do app'),
+        toque('importante', 'Toque da tarefa importante', 'Som de alarme do celular', el('p', { class: 'ajuda' }, 'As outras tarefas fazem uma vez o som de notificação do celular.')),
+        el('section', null, el('h3', null, 'Resumo da manhã'),
+          el('p', { class: 'ajuda' }, 'Uma notificação com as reuniões e tarefas do dia. Deixe vazio para não receber.'),
+          el('label', { class: 'campo' }, 'Horário', campo)));
     } else if ('Notification' in window && 'serviceWorker' in navigator) {
-      const ligado = Notification.permission === 'granted' && lembrar('avisos') === 'sim';
       const barrado = Notification.permission === 'denied';
       secoes.push(el('section', null, el('h3', null, 'Avisos neste navegador'),
         el('p', { class: 'ajuda' }, barrado
           ? 'O navegador está bloqueando as notificações desta página. Libere no cadeado ao lado do endereço.'
           : 'Avisa 15 e 5 minutos antes e na hora, enquanto esta página estiver aberta. Com ela fechada, quem avisa é o celular.'),
-        barrado ? null : el('button', { onclick: () => ligarAvisos(!ligado) }, ligado ? 'Desligar avisos' : 'Ligar avisos')));
+        barrado ? null : el('div', { class: 'alternar', role: 'group', 'aria-label': 'Avisos' }, [['sim', 'Com som'], ['mudo', 'Sem som'], ['nao', 'Desligados']]
+          .map(([valor, texto]) => el('button', { 'aria-pressed': String(valor === avisosLigados()), onclick: () => ligarAvisos(valor) }, texto)))),
+      el('section', null, el('h3', null, 'Toques'),
+        el('p', { class: 'ajuda' }, 'Reunião e tarefa importante tocam por 20 segundos, cada uma com o seu som. As outras fazem um som curto.'),
+        el('div', { class: 'acoes' }, el('button', { onclick: () => tocar('reuniao') }, 'Ouvir reunião'), el('button', { onclick: () => tocar('importante') }, 'Ouvir importante'))));
     }
     secoes.push(
       el('section', null, el('h3', null, 'Sincronização'),
@@ -861,33 +873,59 @@
   }
 
   // ---- avisos no navegador, com a página aberta ----
+  const TOCA_POR = 20000;
   let avisadoAte = Date.now();
   const sonecas = {};
-  async function ligarAvisos(ligar) {
-    if (ligar && (await Notification.requestPermission()) !== 'granted') { desenharAjustes(); return; }
-    lembrar('avisos', ligar ? 'sim' : 'nao');
+  // Aberta em mais de uma aba, só uma avisa. Segurar a trava também impede o navegador de congelar a aba escondida.
+  let avisaAqui = !navigator.locks;
+  if (!Dados.nativo && navigator.locks) navigator.locks.request('avisos', () => { avisaAqui = true; return new Promise(() => {}); });
+
+  const avisosLigados = () => (Notification.permission === 'granted' && lembrar('avisos')) || 'nao'; // sim | mudo | nao
+  async function ligarAvisos(como) {
+    if (como !== 'nao' && (await Notification.requestPermission()) !== 'granted') { desenharAjustes(); return; }
+    lembrar('avisos', como);
     avisadoAte = Date.now();
     desenharAjustes();
   }
+
+  let som = null;
+  let fimDoSom;
+  function calar() {
+    clearTimeout(fimDoSom);
+    if (som) som.pause();
+  }
+  // Devolve false se o navegador não deixou: ele só toca em página que já recebeu um clique.
+  async function tocar(qual) {
+    calar();
+    som = new Audio(`sons/${qual}.ogg`);
+    som.loop = qual !== 'rapido';
+    fimDoSom = setTimeout(calar, TOCA_POR);
+    try { await som.play(); return true; } catch (e) { return false; }
+  }
+
   async function avisarNoNavegador() {
     if (Dados.nativo || !Dados.dentro || !('Notification' in window)) return;
     const agora = Date.now();
     const de = Math.max(avisadoAte, agora - 20 * R.MINUTO);
     avisadoAte = agora;
-    if (Notification.permission !== 'granted' || lembrar('avisos') !== 'sim') return;
+    const como = avisosLigados();
+    if (!avisaAqui || como === 'nao') return;
     const por = {};
     R.avisosEntre(Dados.listas(), de, agora).filter((a) => a.evento > agora - 10 * R.MINUTO).forEach((a) => { por[a.id] = a; });
     for (const [id, s] of Object.entries(sonecas)) {
       if (s.quando > agora) delete por[id];
       else { delete sonecas[id]; if (pendente(id, s.aviso.dia)) por[id] = s.aviso; }
     }
-    const registro = await navigator.serviceWorker.getRegistration();
+    const avisos = Object.values(por);
+    const registro = avisos.length && await navigator.serviceWorker.getRegistration();
     if (!registro) return;
-    for (const a of Object.values(por)) {
+    const toques = avisos.map((a) => R.toqueDe(achar(a.id)));
+    const tocou = como === 'sim' && await tocar(['reuniao', 'importante', 'rapido'].find((x) => toques.includes(x)));
+    for (const a of avisos) {
       const t = achar(a.id);
       const link = R.lerLink(t.link);
       registro.showNotification(`${SINAL[t.importancia]} ${t.titulo}`, {
-        body: R.textoAviso(a, agora) + (nomeDe(t) ? `. Responsável: ${nomeDe(t)}` : ''), tag: a.id, renotify: true, requireInteraction: t.importancia === 'alta',
+        body: R.textoAviso(a, agora) + (nomeDe(t) ? `. Responsável: ${nomeDe(t)}` : ''), tag: a.id, renotify: true, requireInteraction: R.toqueDe(t) !== 'rapido', silent: tocou || como === 'mudo',
         icon: 'icones/icone-192.png', badge: 'icones/aviso-96.png', data: Object.assign({ link }, a),
         actions: [link ? { action: 'entrar', title: 'Entrar' } : { action: 'concluir', title: 'Concluir' }, { action: 'adiar', title: 'Adiar 10 min' }],
       });
@@ -981,11 +1019,13 @@
 
   // O relógio da tela: apaga a reunião que acabou, vira o dia e, no navegador, solta os avisos.
   let minuto = R.horaDe(Date.now());
-  setInterval(() => {
+  const passarTempo = () => {
     avisarNoNavegador();
     const m = R.horaDe(Date.now());
     if (m !== minuto) { minuto = m; if (Dados.dentro) desenhar(); }
-  }, 10000);
+  };
+  if (Dados.nativo) setInterval(passarTempo, 10000);
+  else new Worker('relogio.js').onmessage = passarTempo;
 
   if (!Dados.nativo && 'serviceWorker' in navigator && location.protocol !== 'file:') {
     // Versão nova do app: recarrega sozinho, menos no meio de uma anotação. A página pode ficar aberta o dia todo.
@@ -995,7 +1035,8 @@
       jaTinha = true;
     });
     navigator.serviceWorker.register('sw.js').then((r) => setInterval(() => r.update().catch(() => {}), 3600000));
-    navigator.serviceWorker.addEventListener('message', (ev) => acaoDaNotificacao(ev.data.acao, ev.data.aviso));
+    navigator.serviceWorker.addEventListener('message', (ev) => { calar(); if (avisaAqui) acaoDaNotificacao(ev.data.acao, ev.data.aviso); });
+    ['pointerdown', 'keydown', 'focus'].forEach((x) => window.addEventListener(x, calar)); // mexeu na página: já viu
     const m = location.hash.match(/^#acao=(concluir|adiar)&aviso=(.+)$/); // notificação clicada com a página fechada
     if (m) {
       history.replaceState(null, '', location.pathname);

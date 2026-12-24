@@ -20,7 +20,7 @@ final class Planejador {
     static final long DIA = 86_400_000L;
     private static final int[] ANTECEDENCIAS = {15, 5, 0};
     private static final int[] NA_HORA = {0};
-    private static final LocalTime PRAZO_DO_DIA = LocalTime.of(8, 0);
+    private static final LocalTime MANHA = LocalTime.of(8, 0); // quando avisar do que só tem o dia
 
     private Planejador() {}
 
@@ -108,17 +108,25 @@ final class Planejador {
             if (t.prazoData != null && t.prazoHora != null && !mesmoHorario) {
                 incluir(saida, t, diaValido(t, t.prazoData), t.prazoHora, Aviso.PRAZO, ANTECEDENCIAS, de, ate, zona);
             }
-            // Sem horário nenhum, o prazo avisa uma vez, de manhã. Com horário na tarefa, ela já toca nesse dia e diz que é o prazo.
-            LocalDate diaDoPrazo = diaDoPrazo(t);
-            if (diaDoPrazo != null && t.hora == null) {
-                incluir(saida, t, diaDoPrazo, PRAZO_DO_DIA, t.cobrada ? Aviso.COBRAR_NO_DIA : Aviso.PRAZO_DO_DIA, NA_HORA, de, ate, zona);
+            if (t.hora == null) { // só o dia: avisa uma vez, de manhã. Nos dias seguintes ela fica no resumo da manhã.
+                LocalDate diaDoPrazo = diaDoPrazo(t);
+                LocalDate doDia = manhaDaTarefa(t, zona);
+                if (diaDoPrazo != null) incluir(saida, t, diaDoPrazo, MANHA, t.cobrada ? Aviso.COBRAR_NO_DIA : Aviso.PRAZO_DO_DIA, NA_HORA, de, ate, zona);
+                if (!doDia.equals(diaDoPrazo)) incluir(saida, t, doDia, MANHA, Aviso.NO_DIA, NA_HORA, de, ate, zona);
             }
-        } else if (t.hora != null) {
-            String tipo = t.reuniao ? Aviso.REUNIAO : Aviso.TAREFA;
+        } else {
+            String tipo = t.reuniao ? Aviso.REUNIAO : t.hora == null ? Aviso.NO_DIA : Aviso.TAREFA;
             for (LocalDate d = primeiro; !d.isAfter(ultimo); d = d.plusDays(1)) {
-                if (ocorre(t, d) && !feitas.contains(idFeita(t.id, d))) incluir(saida, t, d, t.hora, tipo, ANTECEDENCIAS, de, ate, zona);
+                if (ocorre(t, d) && !feitas.contains(idFeita(t.id, d))) incluir(saida, t, d, t.hora == null ? MANHA : t.hora, tipo, t.hora == null ? NA_HORA : ANTECEDENCIAS, de, ate, zona);
             }
         }
+    }
+
+    /** Tarefa sem horário: a primeira manhã, do dia dela em diante, que ainda não tinha passado quando ela foi anotada. */
+    private static LocalDate manhaDaTarefa(Tarefa t, ZoneId zona) {
+        LocalDate anotada = dataDe(t.em, zona);
+        LocalDate dia = diaValido(t, anotada.isAfter(t.data) ? anotada : t.data);
+        return instante(dia, MANHA, zona) > t.em ? dia : diaValido(t, dia.plusDays(1));
     }
 
     /** O dia do prazo que não tem horário, ou null. */

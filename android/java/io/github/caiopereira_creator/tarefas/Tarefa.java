@@ -62,11 +62,12 @@ final class Tarefa {
         return t;
     }
 
-    static Tarefa deTeste(LocalDate dia, LocalTime hora) {
+    static Tarefa deTeste(LocalDate dia, LocalTime hora, boolean reuniao) {
         Tarefa t = new Tarefa();
         t.id = TESTE;
+        t.reuniao = reuniao;
         t.titulo = "Teste do alarme";
-        t.importancia = "media";
+        t.importancia = "alta";
         t.data = dia;
         t.hora = hora;
         return t;

@@ -9,7 +9,6 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
-import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -29,9 +28,12 @@ import android.util.Log;
 public final class SomService extends Service {
     private static final int NUMERO = 2;
     private static final long[] VIBRACAO = {0, 700, 300, 700, 300, 700, 900};
+    private static final long[] VIBRACAO_RAPIDA = {0, 250, 150, 250};
     private static final AudioAttributes COMO_ALARME = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
     private static volatile long ate; // até quando tocar
+    private static volatile String qual = Toques.IMPORTANTE;
+    private static volatile long rapidoAte; // o som curto dos avisos que vão até aqui já saiu
     private static volatile SomService aberto;
 
     private final Handler relogio = new Handler(Looper.getMainLooper());
@@ -39,13 +41,14 @@ public final class SomService extends Service {
         @Override public void run() {
             relogio.removeCallbacks(this);
             long falta = ate - System.currentTimeMillis();
-            if (falta <= 0) {
+            if (falta <= 0 || jaSoou(ate, qual)) {
                 calar();
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelf(pedido);
                 return;
             }
             relogio.postDelayed(this, falta);
+            if (tocando && !qual.equals(tocandoQual)) calar(); // chegou uma reunião enquanto tocava a tarefa
             if (!tocando) comecar();
         }
     };
@@ -54,13 +57,15 @@ public final class SomService extends Service {
     private MediaPlayer som;
     private Vibrator vibra;
     private boolean tocando;
+    private String tocandoQual;
     private int pedido;
     private int volumeAntes = -1;
     private int volumePosto;
 
     /** Devolve false se o Android não deixou tocar agora: aí quem toca é a própria notificação. */
-    static boolean tocar(Context c, long fim) {
+    static boolean tocar(Context c, long fim, String toque) {
         ate = fim;
+        qual = toque;
         try {
             return c.startForegroundService(new Intent(c, SomService.class)) != null; // null: recusou sem dar erro
         } catch (IllegalStateException | SecurityException erro) {
@@ -70,14 +75,20 @@ public final class SomService extends Service {
     }
 
     /** Muda até quando toca. Com um horário que já passou, para. */
-    static void ajustar(long fim) {
+    static void ajustar(long fim, String toque) {
         ate = fim;
+        qual = toque;
         SomService s = aberto;
         if (s != null) s.relogio.post(s.conferir);
     }
 
     static boolean ligado() {
         return aberto != null;
+    }
+
+    /** O som curto toca uma vez só: não repete quando a tela do alarme abre. */
+    static boolean jaSoou(long fim, String toque) {
+        return Toques.RAPIDO.equals(toque) && fim <= rapidoAte;
     }
 
     @Override
@@ -116,6 +127,8 @@ public final class SomService extends Service {
 
     private void comecar() {
         tocando = true;
+        tocandoQual = qual;
+        final boolean rapido = Toques.RAPIDO.equals(qual);
         // Numa ligação ou reunião por vídeo, toca baixinho e vibra.
         boolean conversando = audio.getMode() == AudioManager.MODE_IN_CALL || audio.getMode() == AudioManager.MODE_IN_COMMUNICATION;
         if (!conversando) {
@@ -123,25 +136,41 @@ public final class SomService extends Service {
             foco = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(COMO_ALARME).build();
             audio.requestAudioFocus(foco); // pausa a música enquanto toca
         }
-        som = abrir(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM));
-        if (som == null) som = abrir(Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.alarme));
+        som = escolherSom();
         if (som != null) {
             som.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
-            som.setLooping(true);
+            som.setLooping(!rapido);
+            final long deste = ate;
+            som.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(MediaPlayer m) { // só o som curto chega ao fim
+                    rapidoAte = deste;
+                    calar();
+                    conferir.run();
+                }
+            });
             if (conversando) som.setVolume(0.1f, 0.1f);
             som.start();
         }
         vibra = Build.VERSION.SDK_INT >= 31 ? getSystemService(VibratorManager.class).getDefaultVibrator() : getSystemService(Vibrator.class);
-        VibrationEffect efeito = VibrationEffect.createWaveform(VIBRACAO, 0);
+        VibrationEffect efeito = VibrationEffect.createWaveform(rapido ? VIBRACAO_RAPIDA : VIBRACAO, rapido ? -1 : 0);
         if (Build.VERSION.SDK_INT >= 33) vibra.vibrate(efeito, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM));
         else vibra.vibrate(efeito, COMO_ALARME);
     }
 
-    /** O som de alarme escolhido no celular ou, se ele não existir ou não abrir, o que vem no app. */
+    /** O som escolhido nos Ajustes ou o padrão; se nenhum abrir, o que vem no app. */
+    private MediaPlayer escolherSom() {
+        MediaPlayer m = null;
+        if (Toques.copia(this, qual).exists()) m = abrir(Uri.fromFile(Toques.copia(this, qual)));
+        if (m == null) m = abrir(Toques.padrao(this, qual));
+        return m != null ? m : abrir(Toques.doApp(this, qual));
+    }
+
     private MediaPlayer abrir(Uri uri) {
         if (uri == null) return null;
         try {
-            return MediaPlayer.create(this, uri, null, COMO_ALARME, audio.generateAudioSessionId());
+            MediaPlayer m = MediaPlayer.create(this, uri, null, COMO_ALARME, audio.generateAudioSessionId());
+            if (m != null) Log.i("Tarefas", "Tocando " + qual + ": " + uri);
+            return m;
         } catch (RuntimeException erro) { // antes do primeiro desbloqueio, o som do celular ainda não abre
             Log.w("Tarefas", "Som não abriu: " + uri, erro);
             return null;
@@ -167,7 +196,7 @@ public final class SomService extends Service {
         tocando = false;
         if (som != null) som.release();
         som = null;
-        vibra.cancel();
+        if (!Toques.RAPIDO.equals(tocandoQual)) vibra.cancel(); // a vibração curta pode passar do fim do som
         if (foco != null) audio.abandonAudioFocusRequest(foco);
         foco = null;
         if (volumeAntes >= 0 && audio.getStreamVolume(AudioManager.STREAM_ALARM) == volumePosto) {

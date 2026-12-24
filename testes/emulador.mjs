@@ -81,6 +81,8 @@ const toca = async (oque) => {
   fs.writeFileSync(`${SAIDA}/som-audio.txt`, sh('dumpsys audio')); fs.writeFileSync(`${SAIDA}/som-servicos.txt`, sh(`dumpsys activity services ${PACOTE}`)); fs.writeFileSync(`${SAIDA}/som-registro.txt`, adb('logcat', '-d', '-v', 'time').split('\n').slice(-6000).join('\n'));
   throw new Error(`o som de despertador não está tocando: ${oque}`);
 };
+const toques = () => adb('logcat', '-d', '-v', 'raw', '-s', 'Tarefas:I').split('\n').filter((l) => l.startsWith('Tocando ')).map((l) => l.trim()); // "Tocando reuniao: endereço do som"
+const tocouPorUltimo = (qual, som = '') => { const l = toques().pop() || 'nada'; confere(l.startsWith(`Tocando ${qual}: `) && l.includes(som), `o último som foi "${l}"`); return l.split(': ')[1]; };
 const paraDeTocar = (segundos, oque) => espera(() => !despertador(), segundos, `o som parar ${oque}`);
 const volume = (v) => { // o de alarme; sem número, só lê
   if (v != null) tenta(() => sh(`cmd media_session volume --stream 4 --set ${v}`)) ?? tenta(() => sh(`media volume --stream 4 --set ${v}`));
@@ -118,7 +120,7 @@ await passo('anota as tarefas e marca o alarme', async () => {
   const p = proximoAlarme(); confere(!p || p.endsWith('08:45:00'), `próximo alarme às ${p}`); return `próximo alarme ${p}`;
 });
 await passo('o campo de anotar fica acima do teclado e abre a ficha', async () => {
-  sh('settings put secure show_ime_with_hard_keyboard 1'); const web = xmlDaTela().match(/class="android\.webkit\.WebView"[^>]*?bounds="\[(\d+),(\d+)\]/).slice(1).map(Number);
+  sh('settings put secure show_ime_with_hard_keyboard 1'); const web = (await espera(() => xmlDaTela().match(/class="android\.webkit\.WebView"[^>]*?bounds="\[(\d+),(\d+)\]/), 30, 'achar a tela do app')).slice(1).map(Number);
   const campo = () => naTela(`(()=>{const r=document.querySelector('#anotar-texto').getBoundingClientRect(); return {x:(r.left+r.width/2)*devicePixelRatio, y:(r.top+r.height/2)*devicePixelRatio, fim:r.bottom, alto:innerHeight, foco:document.activeElement.id};})()`);
   const antes = await campo(); sh(`input tap ${Math.round(web[0] + antes.x)} ${Math.round(web[1] + antes.y)}`); const depois = await espera(async () => { const c = await campo(); return c.alto < antes.alto - 100 && c; }, 20, 'o teclado abrir'); await dorme(1); foto('teclado');
   confere(depois.foco === 'anotar-texto' && depois.fim <= depois.alto, JSON.stringify(depois)); sh('input text Escala'); sh('input keyevent KEYCODE_ENTER'); await dorme(1.5); foto('ficha-pelo-campo');
@@ -161,11 +163,11 @@ await passo('endereço que deixou de valer é trocado sozinho', async () => {
 sh('locksettings set-pin 1234'); await dorme(1);
 await passo('15 minutos antes, bloqueado e com o volume de alarme no mínimo: abre a tela e toca', async () => {
   volume(1); const antes = volume(); tenta(() => sh('cmd audio set-ringer-mode SILENT'));
-  await bloquear(); await relogio('2026-12-24 08:44:56'); await espera(() => notificacoes().length >= 2, 15, 'os dois avisos'); await alarmeNaTela(); await toca('bloqueado'); await dorme(1); foto('bloqueado-15-minutos'); const n = notificacoes(); anota(`     notificações: ${JSON.stringify(n)}`);
+  await bloquear(); await relogio('2026-12-24 08:44:56'); await espera(() => notificacoes().length >= 2, 15, 'os dois avisos'); await alarmeNaTela(); await toca('bloqueado'); await dorme(1); foto('bloqueado-15-minutos'); const som = tocouPorUltimo('importante'); const n = notificacoes(); anota(`     notificações: ${JSON.stringify(n)}`);
   confere(n.some((x) => x.titulo.includes('Itaberaba') && x.texto === 'Às 09:00, faltam 15 minutos. Responsável: João Batista'), 'faltou o aviso da importância alta');
   confere(n.some((x) => x.titulo.includes('fotos da frota')), 'faltou o aviso da importância média');
   const xml = xmlDaTela(); confere(xml.includes('Itaberaba') && xml.includes('fotos da frota') && xml.includes('Responsável: João Batista'), 'a tela de bloqueio não mostrou as duas tarefas com o responsável');
-  const durante = volume(); confere(!(antes <= 1) || durante > 2, `volume ${antes}, tocando em ${durante}`); return `volume de alarme ${antes}, tocando em ${durante}`;
+  const durante = volume(); confere(!(antes <= 1) || durante > 2, `volume ${antes}, tocando em ${durante}`); return `${som}; volume de alarme ${antes}, tocando em ${durante}`;
 });
 await passo('depois de 1 minuto o som para, o volume volta e a tarefa fica no bloqueio', async () => {
   await dorme(20); confere(despertador(), 'parou antes de 1 minuto'); await paraDeTocar(50, 'depois de 1 minuto'); await dorme(2);
@@ -188,19 +190,20 @@ await passo('a tarefa adiada volta 10 minutos depois; Fechar para o som', async 
   await bloquear(); await relogio('2026-12-24 09:04:50'); await espera(() => notificacoes().some((x) => x.titulo.includes('Itaberaba')), 40, 'avisar de novo'); await alarmeNaTela(); await toca('adiada'); foto('voltou-do-adiamento');
   await tocar('Fechar'); confere(!estado().tocando[tarefa('Ligar para o supervisor de Itaberaba').id], 'continuou marcada como tocando'); await paraDeTocar(3, 'ao fechar');
 });
-await passo('importância baixa também toca e abre a tela, por 20 segundos', async () => {
-  await bloquear(); await relogio('2026-12-24 09:14:56'); await alarmeNaTela(); await toca('importância baixa'); const comecou = Date.now(); foto('bloqueado-importancia-baixa'); await paraDeTocar(30, 'depois de 20 segundos'); const durou = Math.round((Date.now() - comecou) / 1000); confere(durou > 8, `parou em ${durou}s`);
-  await espera(() => !naFrente().includes('AlarmeActivity'), 15, 'a tela fechar'); confere(notificacoes().some((x) => x.titulo.includes('água') && x.canal === 'quieto_1'), JSON.stringify(notificacoes()));
+await passo('importância baixa: som curto uma vez só, e a tela fica 20 segundos', async () => {
+  await bloquear(); const antes = toques().length; await relogio('2026-12-24 09:14:56'); await alarmeNaTela(); const comecou = Date.now(); foto('bloqueado-importancia-baixa'); const som = tocouPorUltimo('rapido'); await paraDeTocar(12, 'o som curto acabar');
+  await espera(() => !naFrente().includes('AlarmeActivity'), 30, 'a tela fechar'); const durou = Math.round((Date.now() - comecou) / 1000); confere(durou > 8, `a tela fechou em ${durou}s`); confere(toques().length === antes + 1, `tocou ${toques().length - antes} vezes`); confere(notificacoes().some((x) => x.titulo.includes('água') && x.canal === 'quieto_1'), JSON.stringify(notificacoes())); return som;
 });
-await passo('em uso, sem "Sobrepor a outros apps": aviso no topo, tocando, com os botões', async () => {
+await passo('em uso, sem "Sobrepor a outros apps": aviso no topo com o som curto, e os botões', async () => {
   sobrepor('deny'); // o -g da instalação libera até isso, que na vida real começa desligado
-  await desbloquear(); sh('input keyevent KEYCODE_HOME'); await dorme(2); await relogio('2026-12-24 09:24:56'); await espera(() => notificacoes().some((x) => x.titulo.includes('água') && x.texto.includes('5 minutos')), 15, 'avisar'); await toca('em uso'); foto('em-uso-sem-permissao'); confere(!naFrente().includes('AlarmeActivity'), 'abriu a tela sem a permissão');
-  sh('cmd statusbar expand-notifications'); await dorme(2); foto('gaveta'); await tocar('Concluir'); await dorme(1); confere(tarefa('Comprar água').concluidaEm, 'o botão da notificação não concluiu'); await paraDeTocar(3, 'ao concluir pela notificação'); sh('cmd statusbar collapse');
+  await desbloquear(); sh('input keyevent KEYCODE_HOME'); await dorme(2); const antes = toques().length; await relogio('2026-12-24 09:24:56'); await espera(() => notificacoes().some((x) => x.titulo.includes('água') && x.texto.includes('5 minutos')), 15, 'avisar'); await espera(() => toques().length === antes + 1, 10, 'tocar'); tocouPorUltimo('rapido'); foto('em-uso-sem-permissao'); confere(!naFrente().includes('AlarmeActivity'), 'abriu a tela sem a permissão');
+  sh('cmd statusbar expand-notifications'); await dorme(2); foto('gaveta'); await tocar('Concluir'); await dorme(1); confere(tarefa('Comprar água').concluidaEm, 'o botão da notificação não concluiu'); sh('cmd statusbar collapse');
 });
-const testar = async () => { await abrirApp(); await tela('dia'); await naTela(`document.querySelector('.topo [aria-label=Ajustes]').click()`); await dorme(1); await naTela(`[...document.querySelectorAll('#ajustes button')].find((b)=>b.textContent==='Testar em 10 segundos').click()`); };
+const nosAjustes = async (qual, botao) => { await abrirApp(); await tela('dia'); await naTela(`document.querySelector('#ajustes').open || document.querySelector('.topo [aria-label=Ajustes]').click()`); await dorme(1); await naTela(`[...document.querySelectorAll('#ajustes section')].find((s)=>s.textContent.startsWith('Toque da ${qual}')).querySelectorAll('button')[${['Trocar', 'Testar', 'Padrão'].indexOf(botao)}].click()`); };
+const testar = (qual = 'tarefa importante') => nosAjustes(qual, 'Testar');
 await passo('teste do alarme com o app aberto: abre a tela por cima e toca; Concluir encerra', async () => {
   await abrirApp(); await naTela(`document.querySelector('.topo [aria-label=Ajustes]').click()`); await dorme(1); foto('ajustes'); await naTela(`document.querySelector('#ajustes').close()`); await testar(); await dorme(1); foto('teste-pedido');
-  await alarmeNaTela(); await toca('teste'); await dorme(1); foto('teste-com-app-aberto'); confere(xmlDaTela().includes('Teste do alarme'), 'não é o teste'); await tocar('Concluir'); await espera(() => naFrente().includes('PrincipalActivity'), 10, 'voltar para o app'); await paraDeTocar(3, 'ao concluir o teste'); confere(!notificacoes().some((x) => x.titulo.includes('Teste')), 'a notificação do teste ficou');
+  await alarmeNaTela(); await toca('teste'); tocouPorUltimo('importante'); await dorme(1); foto('teste-com-app-aberto'); confere(xmlDaTela().includes('Teste do alarme'), 'não é o teste'); await tocar('Concluir'); await espera(() => naFrente().includes('PrincipalActivity'), 10, 'voltar para o app'); await paraDeTocar(3, 'ao concluir o teste'); confere(!notificacoes().some((x) => x.titulo.includes('Teste')), 'a notificação do teste ficou');
 });
 await passo('em uso, com "Sobrepor a outros apps": abre a tela cheia por cima de outro app', async () => {
   confere(await naTela(`document.querySelector('.liberar').textContent.includes('Sobrepor a outros apps')`), 'o app não pediu a permissão'); foto('falta-liberar'); sobrepor('allow'); await dorme(1);
@@ -208,8 +211,15 @@ await passo('em uso, com "Sobrepor a outros apps": abre a tela cheia por cima de
   await tocar('Fechar'); await espera(() => naFrente() && !naFrente().includes(PACOTE), 10, 'voltar para o outro app'); foto('de-volta-ao-outro-app');
   await testar(); sh('input keyevent KEYCODE_HOME'); await alarmeNaTela(); await toca('em uso de novo'); sh('input keyevent KEYCODE_HOME'); await paraDeTocar(4, 'ao sair pelo botão início'); sh('cmd statusbar expand-notifications'); await dorme(2); foto('gaveta-depois-do-teste'); sh('cmd statusbar collapse'); await abrirApp(); confere(!(await naTela(`(document.querySelector('.liberar')||{textContent:''}).textContent.includes('Sobrepor')`)), 'continuou pedindo a permissão');
 });
+await passo('trocar o toque da reunião pela lista de sons do celular', async () => {
+  sobrepor('allow'); await nosAjustes('reunião', 'Trocar'); await espera(() => !naFrente().includes(PACOTE), 15, 'abrir a lista de sons'); await dorme(2); foto('lista-de-sons'); const lista = [...xmlDaTela().matchAll(/<node [^>]*?text="([^"]+)"[^>]*?class="android\.widget\.CheckedTextView"/g)].map((m) => m[1]); confere(lista.length > 2, `a lista tinha ${lista}`);
+  await tocar(lista[2]); await dorme(1); await tocar('OK'); await espera(() => estado().toques && estado().toques.reuniao, 15, 'guardar o som'); await espera(() => naFrente().includes('PrincipalActivity'), 10, 'voltar'); await dorme(1); foto('toque-trocado');
+  const { nome } = estado().toques.reuniao; confere(await naTela(`document.querySelector('#ajustes').textContent.includes(${JSON.stringify(nome)})`), `os Ajustes não mostraram ${nome}`); await testar('reunião'); await alarmeNaTela(); await toca('o som escolhido'); tocouPorUltimo('reuniao', '/toque-reuniao'); await dorme(1); foto('teste-de-reuniao'); confere(xmlDaTela().includes('Reunião'), 'o teste não veio como reunião'); await tocar('Fechar'); await paraDeTocar(3, 'ao fechar o teste');
+  await nosAjustes('reunião', 'Trocar'); await espera(() => !naFrente().includes(PACOTE), 15, 'abrir a lista de sons de novo'); await dorme(2); foto('lista-com-o-escolhido'); sh('input keyevent KEYCODE_BACK'); await espera(() => naFrente().includes('PrincipalActivity'), 10, 'voltar sem escolher'); confere(estado().toques.reuniao.nome === nome, 'voltar sem escolher mudou o som');
+  await nosAjustes('reunião', 'Padrão'); confere(!estado().toques.reuniao, 'não voltou ao padrão'); await testar('reunião'); await alarmeNaTela(); await toca('o som do app'); tocouPorUltimo('reuniao', '/raw/reuniao'); await tocar('Fechar'); await abrirApp(); await naTela(`document.querySelector('#ajustes').close()`); return `${lista.length} sons; escolhi ${nome}`;
+});
 await passo('reunião no bloqueio: Entrar pede o desbloqueio, abre o link e cala o aviso seguinte', async () => {
-  await bloquear(); await relogio('2026-12-24 09:44:56'); await alarmeNaTela(); await dorme(1.5); foto('bloqueado-reuniao'); await toca('reunião'); confere(notificacoes().some((x) => x.titulo.includes('Reunião de resultados') && x.texto === 'Reunião às 10:00, faltam 15 minutos'), JSON.stringify(notificacoes()));
+  await bloquear(); await relogio('2026-12-24 09:44:56'); await alarmeNaTela(); await dorme(1.5); foto('bloqueado-reuniao'); await toca('reunião'); tocouPorUltimo('reuniao', '/raw/reuniao'); confere(notificacoes().some((x) => x.titulo.includes('Reunião de resultados') && x.texto === 'Reunião às 10:00, faltam 15 minutos'), JSON.stringify(notificacoes()));
   await tocar('Entrar'); await dorme(1); foto('entrar-pede-desbloqueio'); sh('input text 1234'); sh('input keyevent KEYCODE_ENTER'); await espera(() => naFrente() && !naFrente().includes(PACOTE), 20, 'abrir o link em outro app'); await dorme(3); foto('link-aberto'); const onde = naFrente();
   confere(Object.keys(estado().registros).some((id) => id.endsWith('|2026-12-24') && estado().registros[id].dados.tarefa === tarefa('Reunião de resultados').id), 'não marcou que entrou'); confere(!notificacoes().some((x) => x.titulo.includes('Reunião de resultados')), 'a notificação continuou');
   sh('input keyevent KEYCODE_HOME'); await relogio('2026-12-24 09:54:56'); await dorme(12); confere(!notificacoes().some((x) => x.titulo.includes('Reunião de resultados')), 'avisou de novo'); return `abriu ${onde}`;
@@ -226,7 +236,7 @@ await passo('Cobrei: volta no horário do prazo', async () => {
   confere(notificacoes().some((x) => x.texto === 'Cobrar de novo às 16:00, faltam 15 minutos. Responsável: João Batista'), JSON.stringify(notificacoes())); await tocar('Fechar');
 });
 await passo('e toca também na hora', async () => {
-  await bloquear(); await relogio('2026-12-24 15:59:56'); await alarmeNaTela(); await toca('na hora da cobrança'); foto('cobrar-na-hora'); confere(notificacoes().some((x) => x.texto === 'Cobrar de novo às 16:00, é agora. Responsável: João Batista'), JSON.stringify(notificacoes())); confere(xmlDaTela().includes('É agora'), 'a tela não disse que é agora'); await tocar('Fechar');
+  await bloquear(); await relogio('2026-12-24 15:54:56'); await alarmeNaTela(); await dorme(1); await tocar('Fechar'); await espera(() => !naFrente().includes('AlarmeActivity'), 10, 'fechar'); await bloquear(); await relogio('2026-12-24 15:59:56'); await alarmeNaTela(); await toca('na hora da cobrança'); foto('cobrar-na-hora'); confere(notificacoes().some((x) => x.texto === 'Cobrar de novo às 16:00, é agora. Responsável: João Batista'), JSON.stringify(notificacoes())); confere(xmlDaTela().includes('É agora'), 'a tela não disse que é agora'); await tocar('Fechar'); await paraDeTocar(3, 'ao fechar');
 });
 await passo('feriado: no Natal não vem resumo nem alarme do que é da Sirtec', async () => {
   await bloquear(); await relogio('2026-12-25 06:59:56'); await dorme(12); confere(!notificacoes().some((x) => x.canal === 'resumo_1'), JSON.stringify(notificacoes())); await relogio('2026-12-25 07:44:56'); await dorme(12); confere(!despertador() && !naFrente().includes('AlarmeActivity'), 'a tarefa de todo dia tocou no feriado');
@@ -248,8 +258,10 @@ await passo('celular reiniciou e ninguém desbloqueou: o alarme toca mesmo assim
   await relogio('2026-12-26 07:40:00'); adb('reboot'); await dorme(15); adb('wait-for-device'); await espera(() => sh('getprop sys.boot_completed') === '1', 240, 'ligar'); await dorme(12); await espera(() => { adb('root'); return true; }, 60, 'adb root'); await dorme(3); adb('wait-for-device'); await espera(() => sh('id').includes('uid=0'), 30, 'adb como root'); sh('settings put global auto_time 0'); sh('settings put global auto_time_zone 0'); tenta(() => sh('cmd alarm set-timezone America/Bahia'));
   const aberto = tenta(() => sh('dumpsys user'), '').match(/RUNNING_\w+/); await relogio('2026-12-26 07:44:50'); await espera(() => notificacoes().some((x) => x.titulo.includes('Veio do computador')), 40, 'avisar'); await alarmeNaTela(); await toca('antes do primeiro desbloqueio'); await dorme(1); foto('depois-de-reiniciar'); return `usuário ${aberto && aberto[0]}`;
 });
-await passo('prazo só com o dia: avisa às 8 da manhã', async () => {
-  await relogio('2026-12-26 07:59:56'); await espera(() => notificacoes().some((x) => x.titulo.includes('Fechar o ponto') && x.texto === 'O prazo é hoje'), 15, 'avisar do prazo'); await alarmeNaTela(); await toca('prazo do dia'); await dorme(1); foto('prazo-do-dia'); confere(notificacoes().some((x) => x.titulo.includes('Veio do computador') && x.texto === 'Às 08:00, é agora'), JSON.stringify(notificacoes()));
+await passo('às 8 da manhã: prazo e tarefa sem horário também tocam, todos na mesma tela, com um Fechar só', async () => {
+  await relogio('2026-12-26 07:59:56'); await espera(() => notificacoes().some((x) => x.titulo.includes('Fechar o ponto') && x.texto === 'O prazo é hoje'), 15, 'avisar do prazo'); await alarmeNaTela(); await toca('8 da manhã'); tocouPorUltimo('importante'); await dorme(1); foto('oito-da-manha'); const n = notificacoes();
+  confere(n.some((x) => x.titulo.includes('Conferir EPI') && x.texto === 'É para hoje') && n.some((x) => x.titulo.includes('Veio do computador') && x.texto === 'Às 08:00, é agora') && n.some((x) => x.titulo.includes('Passar o resumo') && x.texto === 'Às 08:00, é agora'), JSON.stringify(n)); const xml = xmlDaTela(); confere(['Fechar o ponto', 'Conferir EPI', 'Veio do computador', 'Passar o resumo'].every((x) => xml.includes(x)), 'faltou tarefa na tela'); confere((xml.match(/text="Fechar"/g) || []).length === 1, 'mais de um Fechar');
+  await tocar('Fechar'); await paraDeTocar(3, 'ao fechar tudo'); await espera(() => !naFrente().includes('AlarmeActivity'), 10, 'fechar a tela'); confere(notificacoes().filter((x) => x.canal === 'quieto_1').length >= 4, JSON.stringify(notificacoes()));
 });
 if (APK_REAL) {
   await passo('APK de verdade conversa com o banco de verdade', async () => {

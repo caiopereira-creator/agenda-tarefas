@@ -15,7 +15,8 @@
   const MINUTO = 60000;
   const DIA = 86400000;
   const ANTECEDENCIAS = [15, 5, 0]; // minutos antes; 0 é na hora
-  const PRAZO_DO_DIA = '08:00'; // quando avisar do prazo que só tem o dia
+  const NA_HORA = [0];
+  const MANHA = '08:00'; // quando avisar do que só tem o dia
   const PESO = { alta: 0, media: 1, baixa: 2 };
 
   const dois = (n) => String(n).padStart(2, '0');
@@ -192,6 +193,13 @@
   }
 
   // ---- avisos: 15 minutos antes, 5 minutos antes e na hora ----
+  // Tarefa sem horário: a primeira manhã, do dia dela em diante, que ainda não tinha passado quando ela foi anotada.
+  function manhaDaTarefa(t) {
+    const anotada = dataDe(t.em || 0);
+    const dia = diaValido(t, anotada > t.data ? anotada : t.data);
+    return instante(dia, MANHA) > (t.em || 0) ? dia : diaValido(t, somarDias(dia, 1));
+  }
+
   // Devolve os avisos com instante depois de "de" e até "ate".
   function avisosDaTarefa(t, feitas, de, ate) {
     const saida = [];
@@ -221,11 +229,14 @@
       }
       const mesmoHorario = t.hora === t.prazoHora && t.prazoData >= t.data;
       if (t.prazoData && t.prazoHora && !mesmoHorario) incluir(diaValido(t, t.prazoData), t.prazoHora, 'prazo');
-      // Sem horário nenhum, o prazo avisa uma vez, de manhã. Com horário na tarefa, ela já toca nesse dia e diz que é o prazo.
-      if (diaDoPrazo && !t.hora) incluir(diaDoPrazo, PRAZO_DO_DIA, t.cobrada ? 'cobrarNoDia' : 'prazoDoDia', [0]);
-    } else if (t.hora) {
+      if (!t.hora) { // só o dia: avisa uma vez, de manhã. Nos dias seguintes ela fica no resumo da manhã.
+        if (diaDoPrazo) incluir(diaDoPrazo, MANHA, t.cobrada ? 'cobrarNoDia' : 'prazoDoDia', NA_HORA);
+        const doDia = manhaDaTarefa(t);
+        if (doDia !== diaDoPrazo) incluir(doDia, MANHA, 'noDia', NA_HORA);
+      }
+    } else {
       for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) {
-        if (ocorre(t, dia) && !feitas.has(idFeita(t.id, dia))) incluir(dia, t.hora, 'tarefa');
+        if (ocorre(t, dia) && !feitas.has(idFeita(t.id, dia))) incluir(dia, t.hora || MANHA, t.hora ? 'tarefa' : 'noDia', t.hora ? ANTECEDENCIAS : NA_HORA);
       }
     }
     return saida;
@@ -242,7 +253,11 @@
     return avisosEntre(estado, depois, depois + 45 * DIA)[0] || null;
   }
 
+  // Reunião e tarefa importante tocam como despertador, cada uma com o seu som; as outras fazem um som curto.
+  const toqueDe = (t) => (t.k === 'reuniao' ? 'reuniao' : t.importancia === 'alta' ? 'importante' : 'rapido');
+
   function textoAviso(aviso, agora) {
+    if (aviso.tipo === 'noDia') return 'É para hoje';
     if (aviso.tipo === 'prazoDoDia') return 'O prazo é hoje';
     if (aviso.tipo === 'cobrarNoDia') return 'Cobrar de novo hoje';
     const falta = Math.round((aviso.evento - agora) / MINUTO);
@@ -292,6 +307,6 @@
   return {
     MINUTO, PESO, somarDias, diferencaDias, diaDaSemana, ultimoDiaDoMes, dataDe, horaDe, instante,
     feriado, diaValido, situacao, devendoDesde, vezesCobrada, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia,
-    abertasPorPessoa, avisosEntre, proximoAviso, textoAviso, lerLink, servicoDoLink, lerAnotacao,
+    abertasPorPessoa, avisosEntre, proximoAviso, toqueDe, textoAviso, lerLink, servicoDoLink, lerAnotacao,
   };
 });

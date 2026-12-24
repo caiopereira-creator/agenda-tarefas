@@ -26,11 +26,11 @@ import java.util.Set;
 /** Monta as notificações. Cada tarefa ou reunião tem no máximo uma na tela, identificada pelo id dela. */
 final class Notificador {
     private static final String ALARME = "alarme_2";
-    private static final String RESERVA = "reserva_2";
+    private static final String RESERVA = "reserva_3";
     private static final String QUIETO = "quieto_1";
     private static final String RESUMO = "resumo_1";
     private static final String SOM = "som_2";
-    private static final String[] ANTIGOS = {"alta_1", "aviso_1"};
+    private static final String[] ANTIGOS = {"alta_1", "aviso_1", "reserva_2"};
     private static final int ID_RESUMO = 1;
     private static final int LINHAS_RESUMO = 7;
 
@@ -38,7 +38,7 @@ final class Notificador {
 
     static void criarCanais(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        if (nm.getNotificationChannel(SOM) != null) return; // o último a ser criado: os outros já existem
+        if (nm.getNotificationChannel(RESERVA) != null) return; // o último a ser criado: os outros já existem
         for (String antigo : ANTIGOS) nm.deleteNotificationChannel(antigo);
 
         NotificationChannel alarme = new NotificationChannel(ALARME, "Alarme", NotificationManager.IMPORTANCE_HIGH);
@@ -62,7 +62,7 @@ final class Notificador {
         NotificationChannel resumo = new NotificationChannel(RESUMO, "Resumo da manhã", NotificationManager.IMPORTANCE_DEFAULT);
         NotificationChannel som = new NotificationChannel(SOM, "Botão para parar o som", NotificationManager.IMPORTANCE_LOW);
 
-        List<NotificationChannel> todos = Arrays.asList(alarme, reserva, quieto, resumo, som);
+        List<NotificationChannel> todos = Arrays.asList(alarme, quieto, resumo, som, reserva);
         for (NotificationChannel canal : todos) canal.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannels(todos);
     }
@@ -75,7 +75,7 @@ final class Notificador {
         } catch (IOException | RuntimeException erro) {
             Log.w("Tarefas", "Celular sem som de alarme; uso o do app", erro);
         }
-        return Uri.parse("android.resource://" + c.getPackageName() + "/" + R.raw.alarme);
+        return Toques.doApp(c, Toques.IMPORTANTE);
     }
 
     /** appToca: o som sai do SomService. Senão, quem toca é a notificação. */
@@ -119,7 +119,7 @@ final class Notificador {
                         : new Notification.Action.Builder(null, "Concluir", acao(c, Receptor.CONCLUIR, chave, dados)).build())
                 .addAction(new Notification.Action.Builder(null, "Adiar 10 min", acao(c, Receptor.ADIAR, chave, dados)).build());
         Notification n = b.build();
-        if (!appToca && t.alta()) n.flags |= Notification.FLAG_INSISTENT; // repete o som até alguém responder
+        if (!appToca && !Toques.RAPIDO.equals(Toques.de(t))) n.flags |= Notification.FLAG_INSISTENT; // repete o som até alguém responder
 
         // Número novo a cada aviso: o Android só abre a tela por cima do bloqueio para notificação nova.
         int numero = (int) (agora / 1000L);

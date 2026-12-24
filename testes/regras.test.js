@@ -55,8 +55,7 @@ test('prazo no mesmo horário da tarefa não duplica o aviso', () => {
   assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '08:00'), em('2026-12-24', '23:00'))), ['2026-12-24 15:45', '2026-12-24 15:55', '2026-12-24 16:00']);
 });
 
-test('avisos só para quem tem horário: 15 e 5 minutos antes e na hora', () => {
-  assert.equal(R.avisosEntre(estado([pontual()]), 0, em('2027-01-10', '00:00')).length, 0);
+test('com horário: 15 e 5 minutos antes e na hora', () => {
   const t = pontual({ hora: '09:00' });
   assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '00:00'), em('2026-12-24', '23:59'))), ['2026-12-24 08:45', '2026-12-24 08:55', '2026-12-24 09:00']);
 });
@@ -79,9 +78,19 @@ test('criada a menos de 5 minutos do horário, toca na hora', () => {
   assert.equal(R.textoAviso(R.proximoAviso(e, agora), em('2026-12-24', '15:34')), 'Às 15:34, é agora');
 });
 
+test('sem horário: avisa às 8 da manhã do dia, uma vez', () => {
+  const tudo = (t) => horas(R.avisosEntre(estado([t]), em('2026-12-20', '00:00'), em('2027-01-10', '00:00')));
+  assert.deepEqual(tudo(pontual()), ['2026-12-24 08:00']); assert.equal(R.textoAviso(R.proximoAviso(estado([pontual()]), em('2026-12-24', '00:00')), 0), 'É para hoje');
+  assert.deepEqual(tudo(pontual({ em: em('2026-12-24', '15:00') })), ['2026-12-25 08:00']); // anotada para hoje depois das 8: se não for concluída, avisa amanhã
+  assert.deepEqual(tudo(pontual({ em: em('2026-12-24', '15:00'), categoria: 'sirtec' })), ['2026-12-26 08:00']); // amanhã é feriado
+  assert.deepEqual(tudo(pontual({ data: '2026-12-28', em: em('2026-12-24', '15:00') })), ['2026-12-28 08:00']);
+  assert.deepEqual(tudo(recorrente({ frequencia: 'semanal', diasSemana: [1] })), ['2026-12-21 08:00', '2026-12-28 08:00', '2027-01-04 08:00']);
+  assert.deepEqual(tudo(pontual({ concluidaEm: 1 })), []);
+});
+
 test('prazo só com o dia avisa às 8 da manhã; com horário na tarefa, diz que o prazo é hoje', () => {
-  const sem = estado([pontual({ prazoData: '2026-12-26' })]); assert.deepEqual(horas(R.avisosEntre(sem, em('2026-12-24', '00:00'), em('2026-12-31', '00:00'))), ['2026-12-26 08:00']);
-  assert.equal(R.textoAviso(R.proximoAviso(sem, em('2026-12-24', '00:00')), em('2026-12-26', '08:00')), 'O prazo é hoje');
+  const sem = estado([pontual({ prazoData: '2026-12-26' })]); assert.deepEqual(horas(R.avisosEntre(sem, em('2026-12-24', '08:00'), em('2026-12-31', '00:00'))), ['2026-12-26 08:00']);
+  assert.equal(R.textoAviso(R.proximoAviso(sem, em('2026-12-24', '08:00')), em('2026-12-26', '08:00')), 'O prazo é hoje');
   assert.equal(R.textoAviso(R.proximoAviso(estado([pontual({ data: '2026-12-26', prazoData: '2026-12-26', cobrada: true })]), em('2026-12-24', '00:00')), 0), 'Cobrar de novo hoje');
   const com = estado([pontual({ hora: '09:00', prazoData: '2026-12-26' })]); const l = R.avisosEntre(com, em('2026-12-25', '10:00'), em('2026-12-27', '23:00')); assert.equal(l.length, 6);
   assert.equal(R.textoAviso(l[2], l[2].instante), 'Às 09:00, é agora. O prazo é hoje'); assert.equal(R.textoAviso(l[5], l[5].instante), 'Às 09:00, é agora');

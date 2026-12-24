@@ -42,7 +42,7 @@ import org.json.JSONObject;
 
 /**
  * Aparece por cima da tela de bloqueio dizendo qual é a tarefa ou reunião. É o bloco da agenda em tela cheia:
- * tarefa na cor da importância, reunião em roxo. Se dois avisos chegam juntos, dividem a tela.
+ * tarefa na cor da importância, reunião em roxo. Se mais de um aviso chega junto, dividem a tela.
  */
 public final class AlarmeActivity extends Activity implements SensorEventListener {
     private static final long ACESA_ALTA = 60_000L;
@@ -56,7 +56,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     private final Map<String, TextView> faltas = new LinkedHashMap<>();
     private final Handler relogio = new Handler(Looper.getMainLooper());
     private final Runnable apagar = new Runnable() {
-        @Override public void run() { finishAndRemoveTask(); }
+        @Override public void run() { fechar(); }
     };
     private final Runnable passarTempo = new Runnable() {
         @Override public void run() {
@@ -65,6 +65,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         }
     };
     private LinearLayout blocos;
+    private LinearLayout rodape; // com mais de um aviso, o Fechar vale para todos e fica sempre à vista
     private int recuoAlto;
     private int recuoBaixo;
     private SensorManager sensores;
@@ -89,8 +90,14 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         ScrollView rolagem = new ScrollView(this);
         rolagem.setFillViewport(true);
         rolagem.addView(blocos, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(rolagem);
-        rolagem.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+        rodape = new LinearLayout(this);
+        rodape.setBackgroundColor(0xffffffff);
+        LinearLayout raiz = new LinearLayout(this);
+        raiz.setOrientation(LinearLayout.VERTICAL);
+        raiz.addView(rolagem, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        raiz.addView(rodape, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(raiz);
+        raiz.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets i) {
                 int alto;
                 int baixo;
@@ -198,6 +205,12 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         for (String id : avisos.keySet()) Acoes.calar(this, id);
     }
 
+    private void fechar() {
+        calar();
+        avisos.clear(); // um aviso novo da mesma tarefa, chegando agora, não pode ser calado no fim desta tela
+        finishAndRemoveTask();
+    }
+
     @Override
     public void onUserInteraction() {
         contarTempo();
@@ -206,7 +219,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     /** Depois de um tempo a tela se apaga sozinha; a notificação continua no bloqueio. */
     private void contarTempo() {
         long tempo = ACESA_OUTRAS;
-        for (Bundle a : avisos.values()) if ("alta".equals(a.getString("importancia"))) tempo = ACESA_ALTA;
+        for (Bundle a : avisos.values()) if (a.getBoolean("reuniao") || "alta".equals(a.getString("importancia"))) tempo = ACESA_ALTA;
         relogio.removeCallbacks(apagar);
         relogio.postDelayed(apagar, tempo);
     }
@@ -312,18 +325,26 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
 
     private void desenhar() {
         blocos.removeAllViews();
+        rodape.removeAllViews();
         faltas.clear();
-        int i = 0;
+        boolean juntos = avisos.size() > 1;
         for (Bundle a : avisos.values()) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            blocos.addView(bloco(a, i == 0 ? recuoAlto : 0, i == avisos.size() - 1 ? recuoBaixo : 0), p);
-            i++;
+            blocos.addView(bloco(a, blocos.getChildCount() == 0 ? recuoAlto : 0, juntos ? 0 : recuoBaixo), p);
         }
+        if (juntos) {
+            Button fechar = botao("Fechar", 0, getColor(R.color.tinta), 0);
+            fechar.setOnClickListener(new Toque() {
+                @Override void tocar() { fechar(); }
+            });
+            rodape.addView(fechar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+        }
+        rodape.setPadding(0, 0, 0, juntos ? recuoBaixo : 0);
         // Ícones escuros nas barras do celular quando o bloco embaixo delas é claro.
         List<Bundle> lista = new ArrayList<>(avisos.values());
         int barras = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         if (!lista.get(0).getBoolean("reuniao")) barras |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if (!lista.get(lista.size() - 1).getBoolean("reuniao")) barras |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        if (juntos || !lista.get(0).getBoolean("reuniao")) barras |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         getWindow().getDecorView().setSystemUiVisibility(barras);
     }
 
@@ -331,7 +352,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         final String id = a.getString("id");
         String importancia = a.getString("importancia");
         boolean reuniao = a.getBoolean("reuniao");
-        boolean juntos = avisos.size() > 1;
+        int aperto = Math.min(avisos.size(), 3) - 1; // 0 sozinho, 1 dois juntos, 2 três ou mais: aí o horário vai para a linha de cima
         int tinta = reuniao ? 0xffffffff : getColor(R.color.tinta);
         int apoio = reuniao ? getColor(R.color.no_roxo) : getColor(R.color.apoio);
 
@@ -339,12 +360,13 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         v.setOrientation(LinearLayout.VERTICAL);
         v.setGravity(Gravity.CENTER_VERTICAL);
         v.setBackgroundColor(getColor(reuniao ? R.color.roxo : "alta".equals(importancia) ? R.color.alta_fundo : "media".equals(importancia) ? R.color.media_fundo : R.color.baixa_fundo));
-        v.setPadding(dp(28), alto + dp(24), dp(28), baixo + dp(20));
+        v.setPadding(dp(aperto == 2 ? 20 : 28), alto + dp(aperto == 2 ? 14 : 24), dp(aperto == 2 ? 20 : 28), baixo + dp(aperto == 2 ? 14 : 20));
 
         String tipo = a.getString("tipo");
         boolean cobrar = Aviso.COBRAR.equals(tipo) || Aviso.COBRAR_NO_DIA.equals(tipo);
         boolean prazo = Aviso.PRAZO.equals(tipo) || Aviso.PRAZO_DO_DIA.equals(tipo);
-        TextView oque = texto(reuniao ? "Reunião" : cobrar ? "Cobrar de novo" : prazo ? "Prazo" : "Tarefa", 18, true, apoio);
+        String quando = noDia(a) ? "Hoje" : a.getString("hora");
+        TextView oque = texto((reuniao ? "Reunião" : cobrar ? "Cobrar de novo" : prazo ? "Prazo" : "Tarefa") + (aperto < 2 ? "" : noDia(a) ? " hoje" : " às " + quando), aperto == 2 ? 16 : 18, true, apoio);
         GradientDrawable cor = new GradientDrawable();
         cor.setShape(GradientDrawable.OVAL);
         cor.setColor(getColor(Notificador.cor(importancia)));
@@ -352,21 +374,23 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         oque.setCompoundDrawablesRelativeWithIntrinsicBounds(cor, null, null, null);
         oque.setCompoundDrawablePadding(dp(8));
         v.addView(oque);
-        TextView hora = texto(noDia(a) ? "Hoje" : a.getString("hora"), juntos ? 56 : 88, true, tinta);
-        hora.setLetterSpacing(-0.03f);
-        hora.setIncludeFontPadding(false);
-        v.addView(hora, comMargem(dp(4)));
-        TextView titulo = texto(a.getString("titulo"), juntos ? 23 : 30, true, tinta);
-        titulo.setMaxLines(juntos ? 3 : 6);
+        if (aperto < 2) {
+            TextView hora = texto(quando, aperto == 0 ? 88 : 56, true, tinta);
+            hora.setLetterSpacing(-0.03f);
+            hora.setIncludeFontPadding(false);
+            v.addView(hora, comMargem(dp(4)));
+        }
+        TextView titulo = texto(a.getString("titulo"), aperto == 0 ? 30 : aperto == 1 ? 23 : 20, true, tinta);
+        titulo.setMaxLines(aperto == 0 ? 6 : aperto == 1 ? 3 : 2);
         titulo.setEllipsize(TextUtils.TruncateAt.END);
         v.addView(titulo, comMargem(dp(4)));
         if (!noDia(a)) {
-            TextView falta = texto(textoFalta(a), 19, false, apoio);
+            TextView falta = texto(textoFalta(a), aperto == 2 ? 16 : 19, false, apoio);
             faltas.put(id, falta);
-            v.addView(falta, comMargem(dp(8)));
+            v.addView(falta, comMargem(dp(aperto == 2 ? 2 : 8)));
         }
         String detalhe = Notificador.detalhe(a, "");
-        if (!detalhe.isEmpty()) v.addView(texto(detalhe, 19, true, tinta), comMargem(dp(4)));
+        if (!detalhe.isEmpty()) v.addView(texto(detalhe, aperto == 2 ? 16 : 19, true, tinta), comMargem(dp(aperto == 2 ? 2 : 4)));
 
         boolean temLink = Links.serve(a.getString("link"));
         Button principal = botao(temLink ? "Entrar" : "Concluir", getColor(reuniao ? R.color.entrar : R.color.acao), reuniao ? getColor(R.color.no_entrar) : 0xffffffff, 0);
@@ -383,22 +407,18 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
                 redesenharOuFechar();
             }
         });
-        Button fechar = botao("Fechar", 0, apoio, 0);
-        fechar.setOnClickListener(new Toque() {
-            @Override void tocar() {
-                Acoes.calar(AlarmeActivity.this, id);
-                avisos.remove(id);
-                redesenharOuFechar();
-            }
-        });
-
         LinearLayout botoes = new LinearLayout(this);
-        LinearLayout.LayoutParams metade = new LinearLayout.LayoutParams(0, dp(60), 1f);
-        LinearLayout.LayoutParams outraMetade = new LinearLayout.LayoutParams(0, dp(60), 1f);
+        LinearLayout.LayoutParams metade = new LinearLayout.LayoutParams(0, dp(aperto == 2 ? 50 : 60), 1f);
+        LinearLayout.LayoutParams outraMetade = new LinearLayout.LayoutParams(0, dp(aperto == 2 ? 50 : 60), 1f);
         outraMetade.leftMargin = dp(12);
         botoes.addView(principal, metade);
         botoes.addView(adiar, outraMetade);
-        v.addView(botoes, comMargem(dp(juntos ? 16 : 32)));
+        v.addView(botoes, comMargem(dp(aperto == 0 ? 32 : aperto == 1 ? 16 : 10)));
+        if (aperto > 0) return v;
+        Button fechar = botao("Fechar", 0, apoio, 0);
+        fechar.setOnClickListener(new Toque() {
+            @Override void tocar() { fechar(); }
+        });
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         p.topMargin = dp(4);
         v.addView(fechar, p);
@@ -422,10 +442,10 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         return quando + (a.getBoolean("prazoHoje") ? ". O prazo é hoje" : "");
     }
 
-    /** Prazo ou cobrança que só tem o dia. */
+    /** Tarefa, prazo ou cobrança que só tem o dia. */
     private static boolean noDia(Bundle a) {
         String tipo = a.getString("tipo");
-        return Aviso.PRAZO_DO_DIA.equals(tipo) || Aviso.COBRAR_NO_DIA.equals(tipo);
+        return Aviso.NO_DIA.equals(tipo) || Aviso.PRAZO_DO_DIA.equals(tipo) || Aviso.COBRAR_NO_DIA.equals(tipo);
     }
 
     private TextView texto(String s, int tamanho, boolean forte, int cor) {

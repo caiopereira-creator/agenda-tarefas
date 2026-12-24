@@ -219,7 +219,7 @@ const Dados = (() => {
     window.addEventListener('storage', (ev) => { if (ev.key === CHAVE) { estado = ler(); avisar(); } });
     window.addEventListener('online', sincronizar);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
-    setInterval(() => { if (!document.hidden) sincronizar(); }, 60000);
+    setInterval(sincronizar, 60000); // também com a aba escondida: ela avisa do que foi anotado no celular
     sincronizar();
   }
 
@@ -245,6 +245,9 @@ const Dados = (() => {
     definirResumo: (hora) => { nativo.definirResumo(hora); estado = ler(); },
     liberar: (qual) => nativo.liberar(qual),
     jaLiberei: (qual) => { nativo.confirmar(qual); estado = ler(); avisar(); },
-    testarAlarme: () => nativo.testar(),
+    get toques() { return estado.toques || {}; }, // os sons escolhidos: { reuniao: { nome }, importante: { nome } }
+    trocarToque: (qual) => nativo.trocarToque(qual),
+    toquePadrao: (qual) => { nativo.toquePadrao(qual); estado = ler(); },
+    testarAlarme: (qual) => nativo.testar(qual),
   };
 })();

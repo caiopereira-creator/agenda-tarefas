@@ -1,6 +1,7 @@
 /* Faz o webapp abrir sem internet e cuida dos botões da notificação. */
 const COPIA = 'minhas-tarefas-VERSAO'; // a automação põe aqui o número de cada publicação
-const ARQUIVOS = ['./', 'estilo.css', 'config.js', 'regras.js', 'dados.js', 'app.js',
+const ARQUIVOS = ['./', 'estilo.css', 'config.js', 'regras.js', 'dados.js', 'app.js', 'relogio.js',
+  'sons/reuniao.ogg', 'sons/importante.ogg', 'sons/rapido.ogg',
   'manifest.webmanifest', 'icones/icone.svg', 'icones/icone-192.png', 'icones/aviso-96.png'];
 
 // Cada versão guarda a sua cópia inteira, para nunca misturar arquivo novo com antigo.
@@ -20,18 +21,22 @@ self.addEventListener('fetch', (ev) => {
   ev.respondWith(caches.match(request, { cacheName: COPIA, ignoreSearch: true }).then((guardado) => guardado || fetch(request)));
 });
 
+// Conta às páginas abertas o que foi feito na notificação: a que está avisando para o som e faz o que o botão diz.
+async function contar(acao, aviso) {
+  const abertas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  abertas.forEach((p) => p.postMessage({ acao, aviso }));
+  return abertas;
+}
 self.addEventListener('notificationclick', (ev) => {
   ev.notification.close();
   const aviso = ev.notification.data;
   ev.waitUntil((async () => {
-    const abertas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (ev.action === 'entrar') {
-      await self.clients.openWindow(aviso.link);
-      if (abertas.length) abertas[0].postMessage({ acao: 'entrar', aviso });
-    } else if (ev.action) {
-      if (abertas.length) abertas[0].postMessage({ acao: ev.action, aviso });
-      else await self.clients.openWindow(`./#acao=${ev.action}&aviso=${encodeURIComponent(JSON.stringify(aviso))}`);
+    const abertas = await contar(ev.action, aviso);
+    if (ev.action === 'entrar') await self.clients.openWindow(aviso.link);
+    else if (ev.action) {
+      if (!abertas.length) await self.clients.openWindow(`./#acao=${ev.action}&aviso=${encodeURIComponent(JSON.stringify(aviso))}`);
     } else if (abertas.length) await abertas[0].focus();
     else await self.clients.openWindow('./');
   })());
 });
+self.addEventListener('notificationclose', (ev) => ev.waitUntil(contar('fechar', ev.notification.data)));

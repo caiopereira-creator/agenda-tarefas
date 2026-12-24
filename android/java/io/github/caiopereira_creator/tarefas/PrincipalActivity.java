@@ -10,12 +10,14 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -30,6 +32,8 @@ import android.widget.FrameLayout;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
@@ -38,9 +42,15 @@ import java.lang.ref.WeakReference;
 public final class PrincipalActivity extends Activity {
     private static final String ENDERECO = "https://appassets.androidplatform.net/"; // reservado pelo Google para arquivos de dentro do app
     private static final int PEDIDO_NOTIFICACAO = 1;
+    private static final int PEDIDO_SONS = 2;
+    private static final int SOM_DA_REUNIAO = 3;
+    private static final int SOM_DA_IMPORTANTE = 4;
+    private static final String LER_SONS = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO : Manifest.permission.READ_EXTERNAL_STORAGE;
     private static WeakReference<PrincipalActivity> aberta = new WeakReference<>(null);
 
     private WebView web;
+    private String toqueEmTroca;
+    private Uri somEscolhido;
     private long pediuEm;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -131,6 +141,61 @@ public final class PrincipalActivity extends Activity {
         });
     }
 
+    // ---- escolha dos toques ----
+
+    /** Abre a lista de sons de alarme do celular. */
+    void trocarToque(String qual) {
+        boolean reuniao = Toques.REUNIAO.equals(qual);
+        try {
+            startActivityForResult(new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, reuniao ? "Toque da reunião" : "Toque da tarefa importante")
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, Toques.padrao(this, qual))
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Toques.atual(this, qual))
+                    .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false), reuniao ? SOM_DA_REUNIAO : SOM_DA_IMPORTANTE);
+        } catch (ActivityNotFoundException erro) {
+            dizer("Este celular não abriu a lista de sons.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int pedido, int resultado, Intent dados) {
+        super.onActivityResult(pedido, resultado, dados);
+        if (pedido != SOM_DA_REUNIAO && pedido != SOM_DA_IMPORTANTE || resultado != RESULT_OK || dados == null) return;
+        toqueEmTroca = pedido == SOM_DA_REUNIAO ? Toques.REUNIAO : Toques.IMPORTANTE;
+        somEscolhido = dados.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+        if (somEscolhido != null) guardarSom(true);
+    }
+
+    private void guardarSom(final boolean podePedir) {
+        final Context c = getApplicationContext();
+        final String qual = toqueEmTroca;
+        final Uri som = somEscolhido;
+        Sincronizador.FILA.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    Toques.escolher(c, qual, som);
+                    avisarTela();
+                } catch (IOException | RuntimeException erro) {
+                    Log.w("Tarefas", "Som não copiado: " + som, erro);
+                    if (podePedir && checkSelfPermission(LER_SONS) != PackageManager.PERMISSION_GRANTED) pedirSons();
+                    else dizer("Não consegui usar esse som. Escolha outro.");
+                }
+            }
+        });
+    }
+
+    /** Música guardada no celular: o Android pede licença para ler. */
+    private void pedirSons() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { requestPermissions(new String[]{LER_SONS}, PEDIDO_SONS); }
+        });
+    }
+
+    private void dizer(String texto) {
+        rodar("window.recadoDoAndroid && window.recadoDoAndroid(" + JSONObject.quote(texto) + ")");
+    }
+
     // ---- permissões ----
 
     static boolean notificacoesLiberadas(Context c) {
@@ -182,6 +247,10 @@ public final class PrincipalActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int pedido, String[] permissoes, int[] respostas) {
         super.onRequestPermissionsResult(pedido, permissoes, respostas);
+        if (pedido == PEDIDO_SONS) {
+            guardarSom(false);
+            return;
+        }
         boolean negou = respostas.length > 0 && respostas[0] != PackageManager.PERMISSION_GRANTED;
         // Resposta imediata quer dizer que o Android nem perguntou, porque já foi negada antes: só resta o ajuste do celular.
         if (negou && SystemClock.elapsedRealtime() - pediuEm < 500) abrirAjusteDeNotificacoes();

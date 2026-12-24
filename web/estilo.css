@@ -264,6 +264,7 @@ dialog h2 { font-size: 22px; line-height: 28px; font-weight: 700; outline: 0; }
 .caixa section { padding: 16px 0; border-bottom: 1px solid var(--linha); }
 .caixa section > * + * { margin-top: 10px; }
 .caixa section > .acoes { grid-auto-columns: auto; justify-content: start; }
+.caixa .alternar button { flex: 1; padding: 0 4px; }
 .caixa h3 { font-size: 16px; line-height: 22px; font-weight: 700; }
 .caixa #ajustes-corpo > .principal { width: 100%; margin-top: 16px; }
 
