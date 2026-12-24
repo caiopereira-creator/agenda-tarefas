@@ -6,38 +6,48 @@ import org.json.JSONObject;
 import java.time.LocalDate;
 import java.time.LocalTime;
 
-/** Uma tarefa lida do registro guardado. Os campos são os mesmos do webapp (web/regras.js). */
+/** Uma tarefa ou reunião lida do registro guardado. Os campos são os mesmos do webapp (web/regras.js). */
 final class Tarefa {
     String id;
     long em;
     String titulo;
     String importancia;
+    boolean reuniao;
     boolean recorrente;
     LocalDate data;
     LocalTime hora;
     long criadaEm;
-    // pontual
+    // reunião
+    String link;
+    String local;
+    // tarefa
+    String responsavel; // id da pessoa
     LocalDate prazoData;
     LocalTime prazoHora;
     boolean cobrada;
     boolean concluida;
-    // recorrente
+    // o que se repete
     String frequencia;
     final boolean[] dias = new boolean[7];
     int diaMes;
 
-    /** Devolve null se o registro não for de uma tarefa que ainda existe. */
+    /** Devolve null se o registro não for de uma tarefa ou reunião que ainda existe. */
     static Tarefa de(String id, JSONObject dados, long em) {
-        if (!"tarefa".equals(dados.optString("k")) || dados.optBoolean("excluida") || dados.isNull("data")) return null;
+        boolean reuniao = "reuniao".equals(dados.optString("k"));
+        if (!reuniao && !"tarefa".equals(dados.optString("k")) || dados.optBoolean("excluida") || dados.isNull("data")) return null;
         Tarefa t = new Tarefa();
+        t.reuniao = reuniao;
         t.id = id;
         t.em = em;
         t.titulo = dados.optString("titulo");
         t.importancia = dados.optString("importancia", "media");
-        t.recorrente = "recorrente".equals(dados.optString("tipo"));
+        t.recorrente = reuniao ? !dados.isNull("frequencia") : "recorrente".equals(dados.optString("tipo"));
         t.data = LocalDate.parse(dados.optString("data"));
         t.hora = hora(dados, "hora");
         t.criadaEm = dados.optLong("criadaEm");
+        t.link = texto(dados, "link");
+        t.local = texto(dados, "local");
+        t.responsavel = texto(dados, "responsavel");
         t.prazoData = dados.isNull("prazoData") ? null : LocalDate.parse(dados.optString("prazoData"));
         t.prazoHora = hora(dados, "prazoHora");
         t.cobrada = dados.optBoolean("cobrada");
@@ -49,8 +59,17 @@ final class Tarefa {
         return t;
     }
 
+    private static String texto(JSONObject dados, String campo) {
+        return dados.isNull(campo) ? null : dados.optString(campo);
+    }
+
     private static LocalTime hora(JSONObject dados, String campo) {
         return dados.isNull(campo) ? null : LocalTime.parse(dados.optString(campo));
+    }
+
+    /** O feito é guardado por dia, e não na própria tarefa. */
+    boolean porDia() {
+        return reuniao || recorrente;
     }
 
     boolean alta() {

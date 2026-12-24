@@ -1,4 +1,4 @@
-// Sorteia tarefas e confere se o webapp e o APK avisam exatamente nos mesmos instantes.
+// Sorteia tarefas e reuniões e confere se o webapp e o APK avisam exatamente nos mesmos instantes.
 const fs = require('fs');
 const { execFileSync } = require('child_process');
 const R = require('../../web/regras.js');
@@ -20,17 +20,23 @@ for (let i = 0; i < 4000; i++) {
   const tarefas = [], feitas = [];
   for (let j = 0, n = entre(1, 5); j < n; j++) {
     const pontual = sorteio() < 0.5;
-    const t = { k: 'tarefa', id: `t${j}`, em: talvez(0.5, () => de + entre(-86400000, 3600000)) || 0, titulo: 'x', importancia: um(['alta', 'media', 'baixa']),
+    const repeticao = () => {
+      const frequencia = um(['diaria', 'semanal', 'mensal']);
+      return { frequencia, diasSemana: frequencia === 'semanal' ? [0, 1, 2, 3, 4, 5, 6].filter(() => sorteio() < 0.4) : null, diaMes: frequencia === 'mensal' ? um([1, 15, 28, 29, 30, 31]) : null };
+    };
+    const t = sorteio() < 0.35 ? { k: 'reuniao', id: `t${j}`, em: talvez(0.5, () => de + entre(-86400000, 3600000)) || 0, titulo: 'x', importancia: um(['alta', 'media', 'baixa']),
+      data: R.somarDias(base, entre(-20, 5)), hora: hora(), fim: '23:59', link: null, local: null, frequencia: null, diasSemana: null, diaMes: null, excluida: sorteio() < 0.05 } : { k: 'tarefa', id: `t${j}`, em: talvez(0.5, () => de + entre(-86400000, 3600000)) || 0, titulo: 'x', importancia: um(['alta', 'media', 'baixa']),
       tipo: pontual ? 'pontual' : 'recorrente', data: R.somarDias(base, entre(-20, 5)), hora: talvez(0.75, hora), excluida: sorteio() < 0.05 };
-    if (pontual) {
+    if (t.k === 'reuniao') {
+      if (sorteio() < 0.6) Object.assign(t, repeticao());
+      if (!t.frequencia && sorteio() < 0.3) feitas.push(R.idFeita(t.id, t.data));
+    } else if (pontual) {
       Object.assign(t, { prazoData: talvez(0.6, () => R.somarDias(base, entre(-4, 6))), prazoHora: null, cobrada: sorteio() < 0.3, concluidaEm: talvez(0.15, () => de) });
       if (t.prazoData) t.prazoHora = talvez(0.8, () => (sorteio() < 0.3 && t.hora ? t.hora : hora()));
     } else {
-      t.frequencia = um(['diaria', 'semanal', 'mensal']);
-      t.diasSemana = t.frequencia === 'semanal' ? [0, 1, 2, 3, 4, 5, 6].filter(() => sorteio() < 0.4) : null;
-      t.diaMes = t.frequencia === 'mensal' ? um([1, 15, 28, 29, 30, 31]) : null;
-      for (let d = -2; d < 5; d++) if (sorteio() < 0.3) feitas.push(R.idFeita(t.id, R.somarDias(base, d)));
+      Object.assign(t, repeticao());
     }
+    if (t.frequencia) for (let d = -2; d < 5; d++) if (sorteio() < 0.3) feitas.push(R.idFeita(t.id, R.somarDias(base, d)));
     tarefas.push(t);
   }
   casos.push({ de, ate, tarefas, feitas });
@@ -39,7 +45,8 @@ const arquivo = `/tmp/casos-${process.pid}.json`;
 fs.writeFileSync(arquivo, JSON.stringify(casos));
 const doApk = execFileSync('java', ['-Dstdout.encoding=UTF-8', '-Duser.timezone=' + process.env.TZ, '-cp', `${classes}:${jarJson}`, 'io.github.caiopereira_creator.tarefas.Comparar', arquivo], { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
 fs.unlinkSync(arquivo);
-const doWeb = casos.map((c, i) => R.avisosEntre({ tarefas: c.tarefas.filter((t) => !t.excluida), feitas: new Set(c.feitas) }, c.de, c.ate)
+const vivas = (c, k) => c.tarefas.filter((t) => t.k === k && !t.excluida);
+const doWeb = casos.map((c, i) => R.avisosEntre({ tarefas: vivas(c, 'tarefa'), reunioes: vivas(c, 'reuniao'), feitas: new Set(c.feitas) }, c.de, c.ate)
   .map((a) => `${i} ${a.id} ${a.dia} ${a.hora} ${a.tipo} ${a.instante} ${a.evento} ${R.textoAviso(a, a.instante + 61000 * (i % 20))}\n`).join('')).join('');
 const A = doApk.split('\n'), W = doWeb.split('\n');
 // A ordem entre avisos no mesmo instante da mesma tarefa não importa.

@@ -16,7 +16,7 @@ final class Acoes {
             try {
                 JSONObject e = Armazem.abrir(c);
                 Tarefa t = Armazem.tarefa(e, id);
-                if (t != null && t.recorrente) {
+                if (t != null && t.porDia()) {
                     Armazem.mudar(e, id + "|" + dia, new JSONObject().put("k", "feita").put("tarefa", id).put("dia", dia).put("feita", true));
                 } else if (t != null && !t.concluida) {
                     JSONObject dados = new JSONObject(e.getJSONObject("registros").getJSONObject(id).getJSONObject("dados").toString());

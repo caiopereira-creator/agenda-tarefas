@@ -35,6 +35,7 @@ final class Planejador {
     }
 
     static boolean ocorre(Tarefa t, LocalDate dia) {
+        if (t.reuniao && !t.recorrente) return dia.equals(t.data);
         if (!t.recorrente || dia.isBefore(t.data)) return false;
         switch (t.frequencia) {
             case "diaria": return true;
@@ -46,7 +47,7 @@ final class Planejador {
 
     /** A ocorrência deste dia ainda está para fazer? */
     static boolean pendente(Tarefa t, LocalDate dia, Set<String> feitas) {
-        return t.recorrente ? !feitas.contains(idFeita(t.id, dia)) : !t.concluida;
+        return t.porDia() ? !feitas.contains(idFeita(t.id, dia)) : !t.concluida;
     }
 
     /** Avisos com instante depois de "de" e até "ate", em ordem. */
@@ -71,7 +72,7 @@ final class Planejador {
         LocalDate inicio = dataDe(de, zona);
         LocalDate primeiro = inicio.isAfter(t.data) ? inicio : t.data;
         LocalDate ultimo = dataDe(ate + ANTECEDENCIAS[0] * MINUTO, zona);
-        if (!t.recorrente) {
+        if (!t.porDia()) {
             if (t.concluida) return;
             if (t.hora != null) {
                 // Pontual não concluída passa para o dia seguinte no mesmo horário, então avisa todo dia até concluir.
@@ -84,8 +85,9 @@ final class Planejador {
                 incluir(saida, t, t.prazoData, t.prazoHora, Aviso.PRAZO, de, ate, zona);
             }
         } else if (t.hora != null) {
+            String tipo = t.reuniao ? Aviso.REUNIAO : Aviso.TAREFA;
             for (LocalDate d = primeiro; !d.isAfter(ultimo); d = d.plusDays(1)) {
-                if (ocorre(t, d) && !feitas.contains(idFeita(t.id, d))) incluir(saida, t, d, t.hora, Aviso.TAREFA, de, ate, zona);
+                if (ocorre(t, d) && !feitas.contains(idFeita(t.id, d))) incluir(saida, t, d, t.hora, tipo, de, ate, zona);
             }
         }
     }

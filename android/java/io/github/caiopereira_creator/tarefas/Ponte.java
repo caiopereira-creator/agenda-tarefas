@@ -1,6 +1,8 @@
 package io.github.caiopereira_creator.tarefas;
 
 import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
@@ -165,6 +167,27 @@ final class Ponte {
             }
         }
         Agendador.processar(c);
+    }
+
+    @JavascriptInterface
+    public void abrirLink(final String link) {
+        tela.runOnUiThread(new Runnable() {
+            @Override public void run() { Links.abrir(tela, link); }
+        });
+    }
+
+    @JavascriptInterface
+    public void copiar(final String texto) {
+        tela.runOnUiThread(new Runnable() {
+            @Override public void run() { c.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Link", texto)); }
+        });
+    }
+
+    @JavascriptInterface
+    public String colar() {
+        ClipData copiado = c.getSystemService(ClipboardManager.class).getPrimaryClip();
+        CharSequence texto = copiado == null || copiado.getItemCount() == 0 ? null : copiado.getItemAt(0).coerceToText(c);
+        return texto == null ? "" : texto.toString();
     }
 
     @JavascriptInterface

@@ -19,7 +19,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
-/** Monta as notificações. Cada tarefa tem no máximo uma na tela, identificada pelo id da tarefa. */
+/** Monta as notificações. Cada tarefa ou reunião tem no máximo uma na tela, identificada pelo id dela. */
 final class Notificador {
     private static final String ALTA = "alta_1";
     private static final String AVISO = "aviso_1";
@@ -36,9 +36,10 @@ final class Notificador {
 
         NotificationChannel alta = new NotificationChannel(ALTA, "Importância alta", NotificationManager.IMPORTANCE_HIGH);
         alta.setDescription("Toca como despertador");
+        // O som de alarme escolhido no celular; sem nenhum escolhido, o que vem no app, para nunca ficar mudo.
         Uri som = RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_ALARM) != null
                 ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE); // celular sem som de alarme escolhido
+                : Uri.parse("android.resource://" + c.getPackageName() + "/" + R.raw.alarme);
         alta.setSound(som, new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
@@ -50,7 +51,7 @@ final class Notificador {
         aviso.enableVibration(true);
 
         NotificationChannel quieto = new NotificationChannel(QUIETO, "Já avisadas", NotificationManager.IMPORTANCE_DEFAULT);
-        quieto.setDescription("A tarefa continua na tela depois que o alarme para");
+        quieto.setDescription("O aviso continua na tela depois que o alarme para");
         quieto.setSound(null, null);
         quieto.enableVibration(false);
 
@@ -61,7 +62,7 @@ final class Notificador {
         nm.createNotificationChannels(todos);
     }
 
-    static void avisar(Context c, Aviso a, long agora) {
+    static void avisar(Context c, Aviso a, String responsavel, long agora) {
         criarCanais(c);
         Tarefa t = a.tarefa;
         Bundle dados = new Bundle();
@@ -72,6 +73,11 @@ final class Notificador {
         dados.putLong("evento", a.evento);
         dados.putString("titulo", t.titulo);
         dados.putString("importancia", t.importancia);
+        dados.putBoolean("reuniao", t.reuniao);
+        dados.putString("link", t.link);
+        dados.putString("responsavel", responsavel);
+        dados.putString("local", t.local);
+        dados.putLong("avisado", agora);
 
         Uri chave = Uri.parse("tarefa:" + Uri.encode(t.id) + "/" + a.dia);
         PendingIntent tela = PendingIntent.getActivity(c, 0,
@@ -80,9 +86,10 @@ final class Notificador {
 
         Notification.Builder b = new Notification.Builder(c, t.alta() ? ALTA : AVISO)
                 .setSmallIcon(R.drawable.aviso)
-                .setColor(c.getColor(cor(t.importancia)))
+                .setColor(c.getColor(t.reuniao ? R.color.roxo : cor(t.importancia)))
                 .setContentTitle(t.sinal() + " " + t.titulo)
-                .setContentText(a.texto(agora))
+                .setContentText(a.texto(agora) + detalhe(dados, ". "))
+                .setGroup(t.id) // grupo próprio: sem ele, o Android 16 junta as notificações do app e cala a segunda
                 .setCategory(t.alta() ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setWhen(agora).setShowWhen(true)
@@ -91,7 +98,9 @@ final class Notificador {
                 .setFullScreenIntent(tela, true)
                 .setDeleteIntent(acao(c, Receptor.DISPENSAR, chave, dados))
                 .addExtras(dados)
-                .addAction(new Notification.Action.Builder(null, "Concluir", acao(c, Receptor.CONCLUIR, chave, dados)).build())
+                .addAction(Links.serve(t.link)
+                        ? new Notification.Action.Builder(null, "Entrar", entrar(c, chave, dados)).build()
+                        : new Notification.Action.Builder(null, "Concluir", acao(c, Receptor.CONCLUIR, chave, dados)).build())
                 .addAction(new Notification.Action.Builder(null, "Adiar 10 min", acao(c, Receptor.ADIAR, chave, dados)).build());
         Notification n = b.build();
         if (t.alta()) n.flags |= Notification.FLAG_INSISTENT; // repete o som até alguém responder
@@ -101,6 +110,14 @@ final class Notificador {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         cancelar(c, t.id);
         nm.notify(t.id, numero, n);
+        AlarmeActivity.chegou(dados);
+    }
+
+    /** "Responsável: João" ou "Local: Itaberaba"; vazio quando não há nenhum. */
+    static String detalhe(Bundle a, String antes) {
+        String responsavel = a.getString("responsavel");
+        String local = a.getString("local");
+        return responsavel != null ? antes + "Responsável: " + responsavel : local != null ? antes + "Local: " + local : "";
     }
 
     /** O despertador parou: a tarefa continua na tela de bloqueio, sem som. */
@@ -144,7 +161,12 @@ final class Notificador {
     static void resumo(Context c, List<Tarefa> tarefas) {
         if (tarefas.isEmpty()) return;
         criarCanais(c);
-        String titulo = tarefas.size() == 1 ? "Hoje: 1 tarefa" : "Hoje: " + tarefas.size() + " tarefas";
+        int reunioes = 0;
+        for (Tarefa t : tarefas) if (t.reuniao) reunioes++;
+        String deReunioes = reunioes == 0 ? "" : reunioes == 1 ? "1 reunião" : reunioes + " reuniões";
+        int sobra = tarefas.size() - reunioes;
+        String deTarefas = sobra == 0 ? "" : sobra == 1 ? "1 tarefa" : sobra + " tarefas";
+        String titulo = "Hoje: " + deReunioes + (reunioes > 0 && sobra > 0 ? " e " : "") + deTarefas;
         Notification.InboxStyle lista = new Notification.InboxStyle().setBigContentTitle(titulo);
         StringBuilder curto = new StringBuilder();
         for (int i = 0; i < tarefas.size(); i++) {
@@ -155,7 +177,8 @@ final class Notificador {
         if (tarefas.size() > LINHAS_RESUMO) lista.setSummaryText("e mais " + (tarefas.size() - LINHAS_RESUMO));
         Notification n = new Notification.Builder(c, RESUMO)
                 .setSmallIcon(R.drawable.aviso)
-                .setColor(c.getColor(R.color.placa_media))
+                .setColor(c.getColor(R.color.roxo))
+                .setGroup(RESUMO)
                 .setContentTitle(titulo)
                 .setContentText(curto)
                 .setStyle(lista)
@@ -167,12 +190,17 @@ final class Notificador {
     }
 
     static int cor(String importancia) {
-        return "alta".equals(importancia) ? R.color.placa_alta : "media".equals(importancia) ? R.color.placa_media : R.color.placa_baixa;
+        return "alta".equals(importancia) ? R.color.alta : "media".equals(importancia) ? R.color.media : R.color.baixa;
     }
 
     private static PendingIntent abrirApp(Context c) {
         return PendingIntent.getActivity(c, 0, new Intent(c, PrincipalActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static PendingIntent entrar(Context c, Uri chave, Bundle dados) {
+        Intent i = new Intent(c, EntrarActivity.class).setData(chave).putExtras(dados).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private static PendingIntent acao(Context c, String acao, Uri chave, Bundle dados) {

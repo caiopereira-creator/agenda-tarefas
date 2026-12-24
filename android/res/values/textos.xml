@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="nome">Minhas Tarefas</string>
-    <color name="asfalto">#2b3036</color>
-    <color name="placa_alta">#c1121f</color>
-    <color name="placa_media">#ffb703</color>
-    <color name="placa_baixa">#00694e</color>
-    <color name="icone_fundo">#2b3036</color>
-    <color name="tinta">#1e2226</color>
+    <!-- As mesmas cores de web/estilo.css. -->
+    <color name="papel">#ffffff</color>
+    <color name="tinta">#111827</color>
+    <color name="apoio">#4b5563</color>
+    <color name="contorno">#d1d5db</color>
+    <color name="roxo">#5a4a98</color>
+    <color name="no_roxo">#e8e4f4</color>
+    <color name="acao">#0e7490</color>
+    <color name="entrar">#22d3ee</color>
+    <color name="no_entrar">#083344</color>
+    <color name="alta">#dc2626</color>
+    <color name="alta_fundo">#fef2f2</color>
+    <color name="media">#f59e0b</color>
+    <color name="media_fundo">#fffbeb</color>
+    <color name="baixa">#16a34a</color>
+    <color name="baixa_fundo">#f0fdf4</color>
 </resources>

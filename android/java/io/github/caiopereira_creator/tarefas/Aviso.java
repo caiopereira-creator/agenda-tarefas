@@ -8,6 +8,7 @@ final class Aviso {
     static final String TAREFA = "tarefa";
     static final String COBRAR = "cobrar";
     static final String PRAZO = "prazo";
+    static final String REUNIAO = "reuniao";
 
     final Tarefa tarefa;
     final LocalDate dia;
@@ -30,7 +31,7 @@ final class Aviso {
         String quando = falta > 1 ? "faltam " + falta + " minutos"
                 : falta == 1 ? "falta 1 minuto"
                 : falta == 0 ? "é agora" : "já passou do horário";
-        String inicio = COBRAR.equals(tipo) ? "Cobrar de novo às" : PRAZO.equals(tipo) ? "Prazo às" : "Às";
+        String inicio = COBRAR.equals(tipo) ? "Cobrar de novo às" : PRAZO.equals(tipo) ? "Prazo às" : REUNIAO.equals(tipo) ? "Reunião às" : "Às";
         return inicio + " " + hora + ", " + quando;
     }
 }

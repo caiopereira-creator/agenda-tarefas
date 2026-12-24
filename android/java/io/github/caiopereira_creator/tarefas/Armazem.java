@@ -105,6 +105,13 @@ final class Armazem {
         }
     }
 
+    /** Nome do responsável, ou null se a tarefa não tem ou se ele foi excluído. */
+    static String nome(JSONObject estado, String idPessoa) {
+        JSONObject r = idPessoa == null ? null : estado.optJSONObject("registros").optJSONObject(idPessoa);
+        JSONObject dados = r == null ? null : r.optJSONObject("dados");
+        return dados == null || !"pessoa".equals(dados.optString("k")) || dados.optBoolean("excluida") ? null : texto(dados, "nome");
+    }
+
     static Set<String> feitas(JSONObject estado) {
         Set<String> saida = new HashSet<>();
         JSONObject registros = estado.optJSONObject("registros");

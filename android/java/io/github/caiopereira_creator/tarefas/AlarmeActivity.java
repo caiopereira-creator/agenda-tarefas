@@ -1,15 +1,10 @@
 package io.github.caiopereira_creator.tarefas;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.Intent;
-import android.graphics.Canvas;
-import android.graphics.ColorFilter;
 import android.graphics.Insets;
-import android.graphics.Paint;
-import android.graphics.PixelFormat;
-import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
@@ -39,19 +34,22 @@ import java.lang.ref.WeakReference;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import org.json.JSONObject;
 
 /**
- * Aparece por cima da tela de bloqueio dizendo qual é a tarefa. A tela inteira vira a placa da
- * importância: vermelha, amarela ou verde. Se dois avisos chegam juntos, cada um ganha a sua placa.
+ * Aparece por cima da tela de bloqueio dizendo qual é a tarefa ou reunião. É o bloco da agenda em tela cheia:
+ * tarefa na cor da importância, reunião em roxo. Se dois avisos chegam juntos, dividem a tela.
  */
 public final class AlarmeActivity extends Activity implements SensorEventListener {
     private static final long ACESA_ALTA = 60_000L;
     private static final long ACESA_OUTRAS = 20_000L;
+    private static final long JUNTOS = 10_000L;
     private static WeakReference<AlarmeActivity> aberta = new WeakReference<>(null);
+    private static final Map<String, Bundle> chegando = new LinkedHashMap<>(); // avisos que acabaram de sair
 
     private final Map<String, Bundle> avisos = new LinkedHashMap<>();
     private final Map<String, TextView> faltas = new LinkedHashMap<>();
@@ -65,8 +63,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
             relogio.postDelayed(this, 5_000L);
         }
     };
-    private LinearLayout placas;
-    private Typeface fonte;
+    private LinearLayout blocos;
     private int recuoAlto;
     private int recuoBaixo;
     private SensorManager sensores;
@@ -83,19 +80,13 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        fonte = getResources().getFont(R.font.overpass);
 
-        placas = new LinearLayout(this);
-        placas.setOrientation(LinearLayout.VERTICAL);
+        blocos = new LinearLayout(this);
+        blocos.setOrientation(LinearLayout.VERTICAL);
         ScrollView rolagem = new ScrollView(this);
         rolagem.setFillViewport(true);
-        rolagem.addView(placas, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rolagem.addView(blocos, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(rolagem);
-        if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-        } else {
-            rolagem.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        }
         rolagem.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets i) {
                 int alto;
@@ -131,6 +122,17 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     private void receber(Intent i) {
         Bundle a = i.getExtras();
         if (a != null && a.getString("id") != null) avisos.put(a.getString("id"), a);
+        mostrar();
+    }
+
+    private void mostrar() {
+        // Quando dois avisos saem juntos, o Android às vezes só abre a tela para um: o outro entra por aqui.
+        synchronized (chegando) {
+            for (Bundle outro : chegando.values()) {
+                if (System.currentTimeMillis() - outro.getLong("avisado") < JUNTOS) avisos.put(outro.getString("id"), outro);
+            }
+            chegando.clear();
+        }
         tirarResolvidos();
         if (avisos.isEmpty()) {
             finishAndRemoveTask();
@@ -197,6 +199,17 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
 
     // ---- chamados de fora ----
 
+    static void chegou(Bundle aviso) {
+        synchronized (chegando) { chegando.put(aviso.getString("id"), aviso); }
+        final AlarmeActivity a = aberta.get();
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (!a.isFinishing()) a.mostrar();
+            }
+        });
+    }
+
     /** Tira da tela as tarefas que já foram resolvidas por outro caminho. */
     static void conferir() {
         final AlarmeActivity a = aberta.get();
@@ -239,52 +252,91 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         else desenhar();
     }
 
+    /** Pede o desbloqueio do celular e abre o link. Se a pessoa desistir de desbloquear, a tela continua aqui. */
+    private void entrar(final Bundle a) {
+        Acoes.calar(this, a.getString("id"));
+        relogio.removeCallbacks(apagar);
+        relogio.postDelayed(apagar, ACESA_ALTA);
+        final Runnable abrir = new Runnable() {
+            @Override public void run() {
+                Links.abrir(AlarmeActivity.this, a.getString("link"));
+                Acoes.concluir(AlarmeActivity.this, a.getString("id"), a.getString("dia"));
+            }
+        };
+        KeyguardManager bloqueio = getSystemService(KeyguardManager.class);
+        if (!bloqueio.isKeyguardLocked()) {
+            abrir.run();
+            return;
+        }
+        bloqueio.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+            @Override public void onDismissSucceeded() { abrir.run(); }
+        });
+    }
+
     // ---- desenho ----
 
     private void desenhar() {
-        placas.removeAllViews();
+        blocos.removeAllViews();
         faltas.clear();
         int i = 0;
         for (Bundle a : avisos.values()) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            placas.addView(placa(a, i == 0 ? recuoAlto : 0, i == avisos.size() - 1 ? recuoBaixo : 0), p);
+            blocos.addView(bloco(a, i == 0 ? recuoAlto : 0, i == avisos.size() - 1 ? recuoBaixo : 0), p);
             i++;
         }
+        // Ícones escuros nas barras do celular quando o bloco embaixo delas é claro.
+        List<Bundle> lista = new ArrayList<>(avisos.values());
+        int barras = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if (!lista.get(0).getBoolean("reuniao")) barras |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (!lista.get(lista.size() - 1).getBoolean("reuniao")) barras |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(barras);
     }
 
-    private View placa(final Bundle a, int alto, int baixo) {
+    private View bloco(final Bundle a, int alto, int baixo) {
         final String id = a.getString("id");
-        int fundo = getColor(Notificador.cor(a.getString("importancia")));
-        int filete = "media".equals(a.getString("importancia")) ? getColor(R.color.tinta) : 0xffffffff;
-        boolean juntas = avisos.size() > 1;
+        String importancia = a.getString("importancia");
+        boolean reuniao = a.getBoolean("reuniao");
+        boolean juntos = avisos.size() > 1;
+        int tinta = reuniao ? 0xffffffff : getColor(R.color.tinta);
+        int apoio = reuniao ? getColor(R.color.no_roxo) : getColor(R.color.apoio);
 
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.VERTICAL);
         v.setGravity(Gravity.CENTER_VERTICAL);
-        v.setBackground(new Fundo(fundo, filete, dp(12), alto, baixo, dp(3), dp(16)));
-        v.setPadding(dp(36), alto + dp(36), dp(36), baixo + dp(32));
+        v.setBackgroundColor(getColor(reuniao ? R.color.roxo : "alta".equals(importancia) ? R.color.alta_fundo : "media".equals(importancia) ? R.color.media_fundo : R.color.baixa_fundo));
+        v.setPadding(dp(28), alto + dp(24), dp(28), baixo + dp(20));
 
         String tipo = a.getString("tipo");
-        if (Aviso.COBRAR.equals(tipo) || Aviso.PRAZO.equals(tipo)) {
-            v.addView(texto(Aviso.COBRAR.equals(tipo) ? "Cobrar de novo" : "Prazo", 24, 700, filete));
-        }
-        TextView hora = texto(a.getString("hora"), juntas ? 64 : 104, 800, filete);
+        TextView oque = texto(reuniao ? "Reunião" : Aviso.COBRAR.equals(tipo) ? "Cobrar de novo" : Aviso.PRAZO.equals(tipo) ? "Prazo" : "Tarefa", 18, true, apoio);
+        GradientDrawable cor = new GradientDrawable();
+        cor.setShape(GradientDrawable.OVAL);
+        cor.setColor(getColor(Notificador.cor(importancia)));
+        cor.setSize(dp(16), dp(16));
+        oque.setCompoundDrawablesRelativeWithIntrinsicBounds(cor, null, null, null);
+        oque.setCompoundDrawablePadding(dp(8));
+        v.addView(oque);
+        TextView hora = texto(a.getString("hora"), juntos ? 56 : 88, true, tinta);
         hora.setLetterSpacing(-0.03f);
         hora.setIncludeFontPadding(false);
-        v.addView(hora);
-        TextView titulo = texto(a.getString("titulo"), juntas ? 26 : 34, 700, filete);
-        titulo.setMaxLines(juntas ? 3 : 6);
+        v.addView(hora, comMargem(dp(4)));
+        TextView titulo = texto(a.getString("titulo"), juntos ? 23 : 30, true, tinta);
+        titulo.setMaxLines(juntos ? 3 : 6);
         titulo.setEllipsize(TextUtils.TruncateAt.END);
         v.addView(titulo, comMargem(dp(4)));
-        TextView falta = texto(textoFalta(a), 20, 400, filete);
+        TextView falta = texto(textoFalta(a), 19, false, apoio);
         faltas.put(id, falta);
         v.addView(falta, comMargem(dp(8)));
+        String detalhe = Notificador.detalhe(a, "");
+        if (!detalhe.isEmpty()) v.addView(texto(detalhe, 19, true, tinta), comMargem(dp(4)));
 
-        Button concluir = botao("Concluir", filete, fundo, filete);
-        concluir.setOnClickListener(new Toque() {
+        boolean temLink = Links.serve(a.getString("link"));
+        Button principal = botao(temLink ? "Entrar" : "Concluir", getColor(reuniao ? R.color.entrar : R.color.acao), reuniao ? getColor(R.color.no_entrar) : 0xffffffff, 0);
+        principal.setOnClickListener(temLink ? new Toque() {
+            @Override void tocar() { entrar(a); }
+        } : new Toque() {
             @Override void tocar() { Acoes.concluir(AlarmeActivity.this, id, a.getString("dia")); }
         });
-        Button adiar = botao("Adiar 10 min", 0, filete, filete);
+        Button adiar = botao("Adiar 10 min", reuniao ? 0 : 0xffffffff, tinta, reuniao ? 0x99ffffff : getColor(R.color.contorno));
         adiar.setOnClickListener(new Toque() {
             @Override void tocar() {
                 Acoes.adiar(AlarmeActivity.this, a);
@@ -292,7 +344,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
                 redesenharOuFechar();
             }
         });
-        Button fechar = botao("Fechar", 0, filete, 0);
+        Button fechar = botao("Fechar", 0, apoio, 0);
         fechar.setOnClickListener(new Toque() {
             @Override void tocar() {
                 Acoes.calar(AlarmeActivity.this, id);
@@ -305,9 +357,9 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         LinearLayout.LayoutParams metade = new LinearLayout.LayoutParams(0, dp(60), 1f);
         LinearLayout.LayoutParams outraMetade = new LinearLayout.LayoutParams(0, dp(60), 1f);
         outraMetade.leftMargin = dp(12);
-        botoes.addView(concluir, metade);
+        botoes.addView(principal, metade);
         botoes.addView(adiar, outraMetade);
-        v.addView(botoes, comMargem(dp(juntas ? 18 : 36)));
+        v.addView(botoes, comMargem(dp(juntos ? 16 : 32)));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         p.topMargin = dp(4);
         v.addView(fechar, p);
@@ -329,33 +381,28 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         return falta > 1 ? "Faltam " + falta + " minutos" : falta == 1 ? "Falta 1 minuto" : falta == 0 ? "É agora" : "Já passou do horário";
     }
 
-    private TextView texto(String s, int tamanho, int peso, int cor) {
+    private TextView texto(String s, int tamanho, boolean forte, int cor) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, tamanho);
         t.setTextColor(cor);
-        vestir(t, peso);
+        t.setTypeface(forte ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         return t;
-    }
-
-    private void vestir(TextView t, int peso) {
-        t.setTypeface(fonte);
-        t.setFontVariationSettings("'wght' " + peso);
     }
 
     private Button botao(String s, int fundo, int corTexto, int borda) {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         b.setTextColor(corTexto);
-        vestir(b, 700);
-        b.setPadding(dp(6), dp(3), dp(6), 0);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setPadding(dp(6), 0, dp(6), 0);
         b.setStateListAnimator(null);
         GradientDrawable forma = new GradientDrawable();
         forma.setColor(fundo);
-        forma.setCornerRadius(dp(6));
-        if (borda != 0) forma.setStroke(dp(2), borda);
+        forma.setCornerRadius(dp(14));
+        if (borda != 0) forma.setStroke(dp(1), borda);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44888888), forma, null));
         return b;
     }
@@ -368,47 +415,5 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    /** O fundo da placa: cor cheia com o filete por dentro, como nas placas de estrada. */
-    private static final class Fundo extends Drawable {
-        private final Paint tinta = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF area = new RectF();
-        private final int fundo;
-        private final int filete;
-        private final int margem;
-        private final int alto;
-        private final int baixo;
-        private final int grossura;
-        private final int curva;
-
-        Fundo(int fundo, int filete, int margem, int alto, int baixo, int grossura, int curva) {
-            this.fundo = fundo;
-            this.filete = filete;
-            this.margem = margem;
-            this.alto = alto;
-            this.baixo = baixo;
-            this.grossura = grossura;
-            this.curva = curva;
-        }
-
-        @Override public void draw(Canvas tela) {
-            tinta.setStyle(Paint.Style.FILL);
-            tinta.setColor(fundo);
-            tela.drawRect(getBounds(), tinta);
-            tinta.setStyle(Paint.Style.STROKE);
-            tinta.setStrokeWidth(grossura);
-            tinta.setColor(filete);
-            area.set(getBounds());
-            area.left += margem;
-            area.right -= margem;
-            area.top += alto + margem;
-            area.bottom -= baixo + margem;
-            tela.drawRoundRect(area, curva, curva, tinta);
-        }
-
-        @Override public void setAlpha(int a) {}
-        @Override public void setColorFilter(ColorFilter f) {}
-        @Override public int getOpacity() { return PixelFormat.OPAQUE; }
     }
 }

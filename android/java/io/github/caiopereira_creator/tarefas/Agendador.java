@@ -89,8 +89,13 @@ final class Agendador {
         }
 
         JSONObject tocando = e.getJSONObject("tocando");
-        for (Aviso a : avisar.values()) {
-            Notificador.avisar(c, a, agora);
+        // Importância alta primeiro: o Android cala a segunda notificação do mesmo app no mesmo segundo.
+        List<Aviso> fila = new ArrayList<>(avisar.values());
+        Collections.sort(fila, new Comparator<Aviso>() {
+            @Override public int compare(Aviso a, Aviso b) { return Integer.compare(a.tarefa.peso(), b.tarefa.peso()); }
+        });
+        for (Aviso a : fila) {
+            Notificador.avisar(c, a, Armazem.nome(e, a.tarefa.responsavel), agora);
             if (a.tarefa.alta()) tocando.put(a.tarefa.id, agora + TOQUE);
             else tocando.remove(a.tarefa.id);
         }
@@ -116,7 +121,7 @@ final class Agendador {
     private static List<Tarefa> deHoje(List<Tarefa> tarefas, Set<String> feitas, LocalDate hoje) {
         List<Tarefa> saida = new ArrayList<>();
         for (Tarefa t : tarefas) {
-            boolean ehHoje = t.recorrente ? Planejador.ocorre(t, hoje) : !t.data.isAfter(hoje);
+            boolean ehHoje = t.porDia() ? Planejador.ocorre(t, hoje) : !t.data.isAfter(hoje);
             if (ehHoje && Planejador.pendente(t, hoje, feitas)) saida.add(t);
         }
         Collections.sort(saida, new Comparator<Tarefa>() {

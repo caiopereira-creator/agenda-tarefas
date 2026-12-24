@@ -51,7 +51,7 @@ public final class PrincipalActivity extends Activity {
 
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true); // só na versão de teste
         web = new WebView(this);
-        web.setBackgroundColor(getColor(R.color.asfalto));
+        web.setBackgroundColor(getColor(R.color.papel));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -61,6 +61,7 @@ public final class PrincipalActivity extends Activity {
         web.setWebViewClient(new Paginas());
 
         FrameLayout raiz = new FrameLayout(this);
+        raiz.setBackgroundColor(getColor(R.color.papel));
         raiz.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(raiz);
         if (Build.VERSION.SDK_INT >= 35) {
@@ -217,7 +218,6 @@ public final class PrincipalActivity extends Activity {
             if (caminho.endsWith(".css")) return "text/css";
             if (caminho.endsWith(".svg")) return "image/svg+xml";
             if (caminho.endsWith(".png")) return "image/png";
-            if (caminho.endsWith(".woff2")) return "font/woff2";
             return "application/json";
         }
     }
