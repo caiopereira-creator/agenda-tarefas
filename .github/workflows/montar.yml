@@ -52,6 +52,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.fonte.outputs.versao }}
+      - run: sed -i "s/VERSAO/$(git rev-parse --short HEAD)/" web/sw.js
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web
