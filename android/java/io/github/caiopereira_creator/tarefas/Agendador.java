@@ -9,9 +9,11 @@ import android.util.Log;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -27,7 +29,8 @@ import java.util.Set;
  */
 final class Agendador {
     static final long SONECA = 10 * Planejador.MINUTO;
-    private static final long TOQUE = Planejador.MINUTO;            // quanto tempo a importância alta toca
+    private static final long TOQUE_ALTA = Planejador.MINUTO;       // quanto tempo toca, se ninguém responder
+    private static final long TOQUE_OUTRAS = 20_000L;
     private static final long TOLERANCIA = 10 * Planejador.MINUTO;  // aviso atrasado ainda vale até aqui depois do horário
     private static final long RESUMO_ATRASADO = 4 * 60 * Planejador.MINUTO;
     private static final long FOLGA = 1_000L;
@@ -39,7 +42,7 @@ final class Agendador {
         synchronized (Armazem.TRAVA) {
             try {
                 JSONObject e = Armazem.abrir(c);
-                if (e.getJSONObject("registros").length() == 0) {
+                if (e.getJSONObject("registros").length() == 0 && !e.has("teste") && e.getJSONObject("tocando").length() == 0) {
                     e.put("ultimo", System.currentTimeMillis());
                     Armazem.gravar(c);
                     c.getSystemService(AlarmManager.class).cancel(tique(c));
@@ -88,23 +91,63 @@ final class Agendador {
             }
         }
 
+        if (e.has("teste") && e.getLong("teste") <= ate) {
+            e.remove("teste");
+            LocalTime daquiA15 = Instant.ofEpochMilli(agora + 15 * Planejador.MINUTO).atZone(zona).toLocalTime().truncatedTo(ChronoUnit.MINUTES);
+            Tarefa t = Tarefa.deTeste(Planejador.dataDe(agora, zona), daquiA15);
+            avisar.put(t.id, new Aviso(t, t.data, daquiA15, Aviso.TAREFA, agora, agora + 15 * Planejador.MINUTO));
+        }
+
         JSONObject tocando = e.getJSONObject("tocando");
         // Importância alta primeiro: o Android cala a segunda notificação do mesmo app no mesmo segundo.
         List<Aviso> fila = new ArrayList<>(avisar.values());
         Collections.sort(fila, new Comparator<Aviso>() {
             @Override public int compare(Aviso a, Aviso b) { return Integer.compare(a.tarefa.peso(), b.tarefa.peso()); }
         });
-        for (Aviso a : fila) {
-            Notificador.avisar(c, a, Armazem.nome(e, a.tarefa.responsavel), agora);
-            if (a.tarefa.alta()) tocando.put(a.tarefa.id, agora + TOQUE);
-            else tocando.remove(a.tarefa.id);
-        }
+        for (Aviso a : fila) tocando.put(a.tarefa.id, agora + (a.tarefa.alta() ? TOQUE_ALTA : TOQUE_OUTRAS));
+        boolean appToca = !fila.isEmpty() && SomService.tocar(c, fimDoToque(tocando));
+        for (Aviso a : fila) Notificador.avisar(c, a, Armazem.nome(e, a.tarefa.responsavel), agora, appToca);
         for (String id : chaves(tocando)) {
             if (tocando.getLong(id) <= ate) {
                 tocando.remove(id);
                 Notificador.silenciar(c, id);
             }
         }
+        if (fila.isEmpty()) SomService.ajustar(fimDoToque(tocando));
+    }
+
+    private static long fimDoToque(JSONObject tocando) {
+        long fim = 0;
+        for (String id : chaves(tocando)) fim = Math.max(fim, tocando.optLong(id));
+        return fim;
+    }
+
+    /** Alguém respondeu a um dos avisos: o som para ou continua só pelos outros. */
+    static void ajustarSom(Context c) {
+        synchronized (Armazem.TRAVA) {
+            SomService.ajustar(fimDoToque(Armazem.abrir(c).optJSONObject("tocando")));
+        }
+    }
+
+    /** A tela de alarme abriu: com o app à vista, o Android sempre deixa tocar. */
+    static void tocarComTela(Context c) {
+        synchronized (Armazem.TRAVA) {
+            long fim = fimDoToque(Armazem.abrir(c).optJSONObject("tocando"));
+            if (fim > System.currentTimeMillis() && !SomService.ligado()) SomService.tocar(c, fim);
+        }
+    }
+
+    /** Dispara um alarme de mentira daqui a pouco, para conferir se o celular está liberado. */
+    static void testar(Context c, long daqui) {
+        synchronized (Armazem.TRAVA) {
+            try {
+                Armazem.abrir(c).put("teste", System.currentTimeMillis() + daqui);
+                Armazem.gravar(c);
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "testar", erro);
+            }
+        }
+        processar(c);
     }
 
     private static void soltarResumo(Context c, JSONObject e, List<Tarefa> tarefas, Set<String> feitas, long agora, long ate, ZoneId zona) throws JSONException {
@@ -121,7 +164,7 @@ final class Agendador {
     private static List<Tarefa> deHoje(List<Tarefa> tarefas, Set<String> feitas, LocalDate hoje) {
         List<Tarefa> saida = new ArrayList<>();
         for (Tarefa t : tarefas) {
-            boolean ehHoje = t.porDia() ? Planejador.ocorre(t, hoje) : !t.data.isAfter(hoje);
+            boolean ehHoje = t.porDia() ? Planejador.ocorre(t, hoje) : Planejador.pontualEm(t, hoje);
             if (ehHoje && Planejador.pendente(t, hoje, feitas)) saida.add(t);
         }
         Collections.sort(saida, new Comparator<Tarefa>() {
@@ -151,6 +194,7 @@ final class Agendador {
             Aviso a = Planejador.proximoAviso(t, feitas, depois, zona);
             if (a != null && a.instante < proximo) { proximo = a.instante; despertador = true; }
         }
+        if (e.has("teste") && e.getLong("teste") < proximo) { proximo = e.getLong("teste"); despertador = true; }
         JSONObject tocando = e.getJSONObject("tocando");
         for (String id : chaves(tocando)) {
             if (tocando.getLong(id) < proximo) { proximo = tocando.getLong(id); despertador = false; }

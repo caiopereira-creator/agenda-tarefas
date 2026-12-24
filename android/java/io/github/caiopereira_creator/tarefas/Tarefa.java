@@ -8,10 +8,12 @@ import java.time.LocalTime;
 
 /** Uma tarefa ou reunião lida do registro guardado. Os campos são os mesmos do webapp (web/regras.js). */
 final class Tarefa {
+    static final String TESTE = "teste"; // o alarme de teste, que não é uma tarefa de verdade
     String id;
     long em;
     String titulo;
     String importancia;
+    boolean pessoal;
     boolean reuniao;
     boolean recorrente;
     LocalDate data;
@@ -41,6 +43,7 @@ final class Tarefa {
         t.em = em;
         t.titulo = dados.optString("titulo");
         t.importancia = dados.optString("importancia", "media");
+        t.pessoal = "pessoal".equals(dados.optString("categoria"));
         t.recorrente = reuniao ? !dados.isNull("frequencia") : "recorrente".equals(dados.optString("tipo"));
         t.data = LocalDate.parse(dados.optString("data"));
         t.hora = hora(dados, "hora");
@@ -56,6 +59,16 @@ final class Tarefa {
         JSONArray dias = dados.optJSONArray("diasSemana");
         for (int i = 0; dias != null && i < dias.length(); i++) t.dias[dias.optInt(i) % 7] = true;
         t.diaMes = dados.optInt("diaMes");
+        return t;
+    }
+
+    static Tarefa deTeste(LocalDate dia, LocalTime hora) {
+        Tarefa t = new Tarefa();
+        t.id = TESTE;
+        t.titulo = "Teste do alarme";
+        t.importancia = "media";
+        t.data = dia;
+        t.hora = hora;
         return t;
     }
 

@@ -11,6 +11,7 @@ public final class Receptor extends BroadcastReceiver {
     static final String CONCLUIR = "io.github.caiopereira_creator.tarefas.CONCLUIR";
     static final String ADIAR = "io.github.caiopereira_creator.tarefas.ADIAR";
     static final String DISPENSAR = "io.github.caiopereira_creator.tarefas.DISPENSAR";
+    static final String PARAR = "io.github.caiopereira_creator.tarefas.PARAR";
 
     @Override
     public void onReceive(Context c, Intent i) {
@@ -27,6 +28,9 @@ public final class Receptor extends BroadcastReceiver {
             case DISPENSAR:
                 Acoes.esquecerToque(c, dados.getString("id"));
                 AlarmeActivity.tirar(dados.getString("id"));
+                break;
+            case PARAR:
+                Acoes.calarTudo(c);
                 break;
             case Intent.ACTION_BOOT_COMPLETED:
             case Intent.ACTION_MY_PACKAGE_REPLACED:

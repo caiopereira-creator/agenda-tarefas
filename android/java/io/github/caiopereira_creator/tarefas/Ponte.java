@@ -4,6 +4,7 @@ import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.provider.Settings;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
 
@@ -52,6 +53,9 @@ final class Ponte {
                         .put("permissoes", new JSONObject()
                                 .put("notificacoes", PrincipalActivity.notificacoesLiberadas(c))
                                 .put("telaCheia", PrincipalActivity.telaCheiaLiberada(c))
+                                .put("sobrepor", Settings.canDrawOverlays(c))
+                                .put("xiaomiTela", Xiaomi.abreTela(c) || confirmado(e, "xiaomiTela"))
+                                .put("xiaomiInicio", Xiaomi.inicioAutomatico(c) || confirmado(e, "xiaomiInicio"))
                                 .put("bateria", PrincipalActivity.bateriaLiberada(c)))
                         .toString();
             } catch (JSONException erro) {
@@ -188,6 +192,31 @@ final class Ponte {
         ClipData copiado = c.getSystemService(ClipboardManager.class).getPrimaryClip();
         CharSequence texto = copiado == null || copiado.getItemCount() == 0 ? null : copiado.getItemAt(0).coerceToText(c);
         return texto == null ? "" : texto.toString();
+    }
+
+    private static boolean confirmado(JSONObject e, String qual) {
+        JSONObject ja = e.optJSONObject("confirmados");
+        return ja != null && ja.optBoolean(qual);
+    }
+
+    /** "Já liberei": nem todo Xiaomi responde se a trava dele está liberada. */
+    @JavascriptInterface
+    public void confirmar(String qual) {
+        synchronized (Armazem.TRAVA) {
+            try {
+                JSONObject e = Armazem.abrir(c);
+                if (!e.has("confirmados")) e.put("confirmados", new JSONObject());
+                e.getJSONObject("confirmados").put(qual, true);
+                Armazem.gravar(c);
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "confirmar", erro);
+            }
+        }
+    }
+
+    @JavascriptInterface
+    public void testar() {
+        Agendador.testar(c, 10_000L);
     }
 
     @JavascriptInterface

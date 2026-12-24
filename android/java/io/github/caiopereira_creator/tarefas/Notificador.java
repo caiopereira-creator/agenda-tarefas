@@ -24,10 +24,12 @@ import java.util.Set;
 
 /** Monta as notificações. Cada tarefa ou reunião tem no máximo uma na tela, identificada pelo id dela. */
 final class Notificador {
-    private static final String ALTA = "alta_1";
-    private static final String AVISO = "aviso_1";
+    private static final String ALARME = "alarme_2";
+    private static final String RESERVA = "reserva_2";
     private static final String QUIETO = "quieto_1";
     private static final String RESUMO = "resumo_1";
+    private static final String SOM = "som_2";
+    private static final String[] ANTIGOS = {"alta_1", "aviso_1"};
     private static final int ID_RESUMO = 1;
     private static final int LINHAS_RESUMO = 7;
 
@@ -35,19 +37,21 @@ final class Notificador {
 
     static void criarCanais(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        if (nm.getNotificationChannel(RESUMO) != null) return; // o último a ser criado: os outros já existem
+        if (nm.getNotificationChannel(SOM) != null) return; // o último a ser criado: os outros já existem
+        for (String antigo : ANTIGOS) nm.deleteNotificationChannel(antigo);
 
-        NotificationChannel alta = new NotificationChannel(ALTA, "Importância alta", NotificationManager.IMPORTANCE_HIGH);
-        alta.setDescription("Toca como despertador");
-        alta.setSound(somDeAlarme(c), new AudioAttributes.Builder()
+        NotificationChannel alarme = new NotificationChannel(ALARME, "Alarme", NotificationManager.IMPORTANCE_HIGH);
+        alarme.setDescription("A tarefa na tela. O som é do próprio app, no volume de alarme.");
+        alarme.setSound(null, null);
+        alarme.enableVibration(false);
+
+        NotificationChannel reserva = new NotificationChannel(RESERVA, "Alarme com som do Android", NotificationManager.IMPORTANCE_HIGH);
+        reserva.setDescription("Usado quando o Android não deixa o app tocar");
+        reserva.setSound(somDeAlarme(c), new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
-        alta.enableVibration(true);
-        alta.setVibrationPattern(new long[]{0, 700, 300, 700, 300, 700, 900});
-
-        NotificationChannel aviso = new NotificationChannel(AVISO, "Importância média e baixa", NotificationManager.IMPORTANCE_HIGH);
-        aviso.setDescription("Toca uma vez");
-        aviso.enableVibration(true);
+        reserva.enableVibration(true);
+        reserva.setVibrationPattern(new long[]{0, 700, 300, 700, 300, 700, 900});
 
         NotificationChannel quieto = new NotificationChannel(QUIETO, "Já avisadas", NotificationManager.IMPORTANCE_DEFAULT);
         quieto.setDescription("O aviso continua na tela depois que o alarme para");
@@ -55,8 +59,9 @@ final class Notificador {
         quieto.enableVibration(false);
 
         NotificationChannel resumo = new NotificationChannel(RESUMO, "Resumo da manhã", NotificationManager.IMPORTANCE_DEFAULT);
+        NotificationChannel som = new NotificationChannel(SOM, "Botão para parar o som", NotificationManager.IMPORTANCE_LOW);
 
-        List<NotificationChannel> todos = Arrays.asList(alta, aviso, quieto, resumo);
+        List<NotificationChannel> todos = Arrays.asList(alarme, reserva, quieto, resumo, som);
         for (NotificationChannel canal : todos) canal.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannels(todos);
     }
@@ -72,7 +77,8 @@ final class Notificador {
         return Uri.parse("android.resource://" + c.getPackageName() + "/" + R.raw.alarme);
     }
 
-    static void avisar(Context c, Aviso a, String responsavel, long agora) {
+    /** appToca: o som sai do SomService. Senão, quem toca é a notificação. */
+    static void avisar(Context c, Aviso a, String responsavel, long agora, boolean appToca) {
         criarCanais(c);
         Tarefa t = a.tarefa;
         Bundle dados = new Bundle();
@@ -90,22 +96,20 @@ final class Notificador {
         dados.putLong("avisado", agora);
 
         Uri chave = Uri.parse("tarefa:" + Uri.encode(t.id) + "/" + a.dia);
-        PendingIntent tela = PendingIntent.getActivity(c, 0,
-                new Intent(c, AlarmeActivity.class).setData(chave).putExtras(dados).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent tela = new Intent(c, AlarmeActivity.class).setData(chave).putExtras(dados).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
 
-        Notification.Builder b = new Notification.Builder(c, t.alta() ? ALTA : AVISO)
+        Notification.Builder b = new Notification.Builder(c, appToca ? ALARME : RESERVA)
                 .setSmallIcon(R.drawable.aviso)
                 .setColor(c.getColor(t.reuniao ? R.color.roxo : cor(t.importancia)))
                 .setContentTitle(t.sinal() + " " + t.titulo)
                 .setContentText(a.texto(agora) + detalhe(dados, ". "))
                 .setGroup(t.id) // grupo próprio: sem ele, o Android 16 junta as notificações do app e cala a segunda
-                .setCategory(t.alta() ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
+                .setCategory(Notification.CATEGORY_ALARM)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setWhen(agora).setShowWhen(true)
                 .setAutoCancel(true)
                 .setContentIntent(abrirApp(c))
-                .setFullScreenIntent(tela, true)
+                .setFullScreenIntent(PendingIntent.getActivity(c, 0, tela, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE), true)
                 .setDeleteIntent(acao(c, Receptor.DISPENSAR, chave, dados))
                 .addExtras(dados)
                 .addAction(Links.serve(t.link)
@@ -113,7 +117,7 @@ final class Notificador {
                         : new Notification.Action.Builder(null, "Concluir", acao(c, Receptor.CONCLUIR, chave, dados)).build())
                 .addAction(new Notification.Action.Builder(null, "Adiar 10 min", acao(c, Receptor.ADIAR, chave, dados)).build());
         Notification n = b.build();
-        if (t.alta()) n.flags |= Notification.FLAG_INSISTENT; // repete o som até alguém responder
+        if (!appToca && t.alta()) n.flags |= Notification.FLAG_INSISTENT; // repete o som até alguém responder
 
         // Número novo a cada aviso: o Android só abre a tela por cima do bloqueio para notificação nova.
         int numero = (int) (agora / 1000L);
@@ -121,6 +125,30 @@ final class Notificador {
         cancelar(c, t.id);
         nm.notify(t.id, numero, n);
         AlarmeActivity.chegou(dados);
+        try {
+            // Com o celular em uso, o Android sozinho só mostraria o aviso flutuante. Abre se o app estiver
+            // aberto ou com "Sobrepor a outros apps" liberado; senão, o Android ignora este pedido.
+            c.startActivity(tela);
+        } catch (RuntimeException erro) {
+            Log.w("Tarefas", "O celular não deixou abrir a tela do alarme", erro);
+        }
+    }
+
+    /** A notificação que o Android exige de quem toca com o app fechado. Serve para parar o som. */
+    static Notification tocando(Context c) {
+        criarCanais(c);
+        Intent parar = new Intent(c, Receptor.class).setAction(Receptor.PARAR).addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+        PendingIntent toque = PendingIntent.getBroadcast(c, 0, parar, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(c, SOM)
+                .setSmallIcon(R.drawable.aviso)
+                .setColor(c.getColor(R.color.roxo))
+                .setGroup(SOM)
+                .setContentTitle("Alarme tocando")
+                .setContentText("Toque para parar o som")
+                .setVisibility(Notification.VISIBILITY_SECRET)
+                .setOngoing(true)
+                .setContentIntent(toque)
+                .build();
     }
 
     /** "Responsável: João" ou "Local: Itaberaba"; vazio quando não há nenhum. */
@@ -130,11 +158,12 @@ final class Notificador {
         return responsavel != null ? antes + "Responsável: " + responsavel : local != null ? antes + "Local: " + local : "";
     }
 
-    /** O despertador parou: a tarefa continua na tela de bloqueio, sem som. */
+    /** Tira o aviso flutuante e deixa só a notificação, sem som: na tela de bloqueio, ou embaixo da tela de alarme. */
     static void silenciar(Context c, String id) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         for (StatusBarNotification s : nm.getActiveNotifications()) {
-            if (!id.equals(s.getTag()) || !ALTA.equals(s.getNotification().getChannelId())) continue;
+            String canal = s.getNotification().getChannelId();
+            if (!id.equals(s.getTag()) || !ALARME.equals(canal) && !RESERVA.equals(canal)) continue;
             Notification.Builder b = Notification.Builder.recoverBuilder(c, s.getNotification())
                     .setChannelId(QUIETO)
                     .setFullScreenIntent(null, false);
@@ -160,7 +189,7 @@ final class Notificador {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             for (StatusBarNotification s : nm.getActiveNotifications()) {
                 String dia = s.getNotification().extras.getString("dia");
-                if (s.getTag() == null || dia == null) continue;
+                if (s.getTag() == null || dia == null || Tarefa.TESTE.equals(s.getTag())) continue;
                 Tarefa t = Armazem.tarefa(e, s.getTag());
                 if (t == null || !Planejador.pendente(t, LocalDate.parse(dia), feitas)) nm.cancel(s.getTag(), s.getId());
             }

@@ -227,5 +227,7 @@ const Dados = (() => {
     get permissoes() { return estado.permissoes || {}; },
     definirResumo: (hora) => { nativo.definirResumo(hora); estado = ler(); },
     liberar: (qual) => nativo.liberar(qual),
+    jaLiberei: (qual) => { nativo.confirmar(qual); estado = ler(); avisar(); },
+    testarAlarme: () => nativo.testar(),
   };
 })();

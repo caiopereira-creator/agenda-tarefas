@@ -46,21 +46,62 @@
     return new Date(a, m - 1, d, h, min).getTime();
   }
 
+  // ---- feriados: nacionais e da Bahia ----
+  // São João é municipal por lei, mas entra porque a Bahia para. Carnaval e Corpus Christi são ponto facultativo e ficam de fora.
+  const FERIADOS = {
+    '01-01': 'Confraternização Universal', '04-21': 'Tiradentes', '05-01': 'Dia do Trabalho', '06-24': 'São João',
+    '07-02': 'Independência da Bahia', '09-07': 'Independência do Brasil', '10-12': 'Nossa Senhora Aparecida', '11-02': 'Finados',
+    '11-15': 'Proclamação da República', '11-20': 'Consciência Negra', '12-25': 'Natal',
+  };
+  function pascoa(ano) {
+    const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4;
+    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const n = h + l - 7 * m + 114;
+    return `${ano}-${dois(Math.floor(n / 31))}-${dois((n % 31) + 1)}`;
+  }
+  function feriado(data) { // o nome do feriado, ou null
+    return FERIADOS[data.slice(5)] || (data === somarDias(pascoa(Number(data.slice(0, 4))), -2) ? 'Sexta-feira Santa' : null);
+  }
+  // Feriado não conta para o que é da Sirtec. O que é pessoal continua valendo: um remédio não folga.
+  const pula = (t, dia) => t.categoria !== 'pessoal' && !!feriado(dia);
+  function diaValido(t, dia) { // o próprio dia ou, se for feriado, o primeiro depois dele que não é
+    while (pula(t, dia)) dia = somarDias(dia, 1);
+    return dia;
+  }
+  function diasValidos(t, de, ate) { // quantos dias depois de "de" e até "ate" contam
+    let n = 0;
+    for (let dia = de; dia < ate;) { dia = somarDias(dia, 1); if (!pula(t, dia)) n++; }
+    return n;
+  }
+
   // ---- tarefa pontual ----
   // A virada do dia é calculada, não gravada: quem não foi concluída aparece sempre no dia de hoje.
   function situacao(t, hoje) {
-    if (t.concluidaEm) {
-      const feitaEm = dataDe(t.concluidaEm);
-      return { data: feitaEm, adiada: (t.adiada || 0) + Math.max(0, diferencaDias(feitaEm, t.data)), concluida: true };
-    }
-    const passou = Math.max(0, diferencaDias(hoje, t.data));
-    return { data: passou ? hoje : t.data, adiada: (t.adiada || 0) + passou, concluida: false };
+    const marcada = diaValido(t, t.data);
+    const feitaEm = t.concluidaEm ? dataDe(t.concluidaEm) : null;
+    const agora = feitaEm || diaValido(t, hoje);
+    const passou = agora > marcada;
+    return { data: feitaEm || (passou ? agora : marcada), adiada: (t.adiada || 0) + (passou ? diasValidos(t, marcada, agora) : 0), concluida: !!feitaEm };
   }
 
+  // Desde que dia a tarefa está devendo: passou do prazo ou, sem prazo, do dia e horário dela. Null se está em dia.
+  function devendoDesde(t, hoje, hora) {
+    if (t.tipo !== 'pontual' || t.concluidaEm) return null;
+    if (t.devendoDesde) return t.devendoDesde;
+    const dia = diaValido(t, t.prazoData || t.data);
+    const limite = t.prazoData ? t.prazoHora : t.hora;
+    return dia < hoje || (dia === hoje && !!limite && limite < hora) ? dia : null;
+  }
+  const vezesCobrada = (t) => (t.cobrancas == null ? Number(!!t.cobrada) : t.cobrancas); // as antigas não têm a conta
+
   // Cobrei: a tarefa sai de onde está e volta no dia e horário do prazo, para cobrar de novo.
-  function cobrar(t, hoje, prazoData, prazoHora) {
+  // Se já estava devendo, continua: o prazo novo é o da cobrança, não o da pessoa.
+  function cobrar(t, hoje, hora, prazoData, prazoHora) {
     return Object.assign({}, t, {
       adiada: situacao(t, hoje).adiada,
+      devendoDesde: devendoDesde(t, hoje, hora),
+      cobrancas: vezesCobrada(t) + 1,
       data: prazoData,
       hora: prazoHora || null,
       prazoData,
@@ -76,10 +117,15 @@
   function ocorre(t, dia) {
     if (t.k === 'reuniao' && !t.frequencia) return dia === t.data;
     if (!repete(t) || dia < t.data) return false;
-    if (t.frequencia === 'diaria') return true;
-    if (t.frequencia === 'semanal') return (t.diasSemana || []).includes(diaDaSemana(dia));
-    if (t.frequencia === 'mensal') return Number(dia.slice(8)) === Math.min(t.diaMes, ultimoDiaDoMes(dia));
-    return false;
+    if (t.frequencia === 'mensal') return ocorreNoMes(t, dia, dia) || ocorreNoMes(t, dia, somarDias(`${dia.slice(0, 7)}-01`, -1));
+    if (pula(t, dia)) return false;
+    return t.frequencia === 'diaria' || (t.frequencia === 'semanal' && (t.diasSemana || []).includes(diaDaSemana(dia)));
+  }
+  // Todo mês: se cair em feriado, a tarefa passa para o dia seguinte, para não se perder até o outro mês. A reunião não acontece.
+  function ocorreNoMes(t, dia, mes) {
+    const marcado = `${mes.slice(0, 7)}-${dois(Math.min(t.diaMes, ultimoDiaDoMes(mes)))}`;
+    if (marcado < t.data || (t.k === 'reuniao' && pula(t, marcado))) return false;
+    return dia === diaValido(t, marcado);
   }
 
   function ultimasOcorrencias(t, feitas, hoje, quantas) {
@@ -133,7 +179,7 @@
       if (t.tipo === 'pontual') {
         const s = situacao(t, hoje);
         if (s.data !== dia) continue;
-        const soPrazo = !t.hora && t.prazoData === dia && !!t.prazoHora;
+        const soPrazo = !t.hora && !!t.prazoHora && !!t.prazoData && diaValido(t, t.prazoData) === dia;
         itens.push({ t, dia, hora: t.hora || (soPrazo ? t.prazoHora : null), soPrazo, feita: s.concluida, adiada: s.adiada });
       } else if (ocorre(t, dia)) {
         itens.push({ t, dia, hora: t.hora || null, soPrazo: false, feita: estado.feitas.has(idFeita(t.id, dia)), adiada: 0 });
@@ -167,10 +213,10 @@
     } else if (t.tipo === 'pontual') {
       if (t.concluidaEm) return saida;
       if (t.hora) {
-        for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) incluir(dia, t.hora, t.cobrada ? 'cobrar' : 'tarefa');
+        for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) if (!pula(t, dia)) incluir(dia, t.hora, t.cobrada ? 'cobrar' : 'tarefa');
       }
       const mesmoHorario = t.hora === t.prazoHora && t.prazoData >= t.data;
-      if (t.prazoData && t.prazoHora && !mesmoHorario) incluir(t.prazoData, t.prazoHora, 'prazo');
+      if (t.prazoData && t.prazoHora && !mesmoHorario) incluir(diaValido(t, t.prazoData), t.prazoHora, 'prazo');
     } else if (t.hora) {
       for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) {
         if (ocorre(t, dia) && !feitas.has(idFeita(t.id, dia))) incluir(dia, t.hora, 'tarefa');
@@ -237,7 +283,7 @@
 
   return {
     MINUTO, PESO, somarDias, diferencaDias, diaDaSemana, ultimoDiaDoMes, dataDe, horaDe, instante,
-    situacao, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia,
+    feriado, diaValido, situacao, devendoDesde, vezesCobrada, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia,
     abertasPorPessoa, avisosEntre, proximoAviso, textoAviso, lerLink, servicoDoLink, lerAnotacao,
   };
 });

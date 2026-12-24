@@ -88,6 +88,7 @@ public final class PrincipalActivity extends Activity {
         super.onResume();
         aberta = new WeakReference<>(this);
         final Context c = getApplicationContext();
+        Acoes.calarTudo(c); // abriu o app pelo aviso: já viu
         Sincronizador.FILA.execute(new Runnable() {
             @Override public void run() {
                 SincroniaJob.garantir(c);
@@ -162,6 +163,18 @@ public final class PrincipalActivity extends Activity {
             case "bateria":
                 abrir(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pacote));
                 break;
+            case "app":
+                abrirDetalhes();
+                break;
+            case "sobrepor":
+                abrir(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pacote));
+                break;
+            case "xiaomiTela":
+                abrir(Xiaomi.outrasPermissoes(this));
+                break;
+            case "xiaomiInicio":
+                abrir(Xiaomi.telaDeInicio());
+                break;
             default:
         }
     }
@@ -182,9 +195,13 @@ public final class PrincipalActivity extends Activity {
     private void abrir(Intent i) {
         try {
             startActivity(i);
-        } catch (ActivityNotFoundException e) { // celular sem essa tela: abre os ajustes do app
-            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException | SecurityException e) { // celular sem essa tela: abre os ajustes do app
+            abrirDetalhes();
         }
+    }
+
+    private void abrirDetalhes() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
 
     /** Entrega os arquivos de dentro do APK e não deixa a tela sair deles. */

@@ -10,7 +10,7 @@ Agenda de tarefas e reuniões, em webapp e APK Android, com tudo igual nos dois.
 | Pasta | O que tem |
 | --- | --- |
 | `web/` | As telas. São as mesmas no navegador e dentro do APK. `regras.js` decide datas, repetições e avisos; `dados.js` guarda e sincroniza; `app.js` desenha. |
-| `android/` | O que só o celular faz: alarmes, tela de bloqueio, botões da notificação, resumo da manhã e sincronização com o app fechado. |
+| `android/` | O que só o celular faz: alarmes com som próprio, tela do alarme, botões da notificação, resumo da manhã e sincronização com o app fechado. |
 | `banco/` | Tabelas e funções no Supabase (projeto `feedback-semestral`, tudo começa com `tarefas_`). |
 | `testes/` | Regras, banco, webapp e APK comparados, e o APK usado num Android emulado. |
 
@@ -22,9 +22,11 @@ Agenda de tarefas e reuniões, em webapp e APK Android, com tudo igual nos dois.
 - **Anotar**: link de reunião colado no campo abre uma reunião; qualquer outro texto abre uma tarefa.
 - **Semana** tem o filtro Só reuniões. Tocar no número do dia abre a lista dele.
 - **Reunião** tem começo, fim, link ou local, e pode se repetir. Quem entra pelo botão não recebe o aviso seguinte.
-- **Responsável** é escolhido na tarefa. A aba Responsáveis conta as tarefas em aberto de cada pessoa.
+- **Responsável** é escolhido na tarefa. A aba Responsáveis mostra primeiro quem está devendo: tarefa que passou do prazo ou, sem prazo, do dia e horário dela. Cobrar conta mais uma cobrança e não zera o atraso; mudar o prazo na ficha ou passar para outra pessoa, sim.
 - **Recorrente** não feita fica registrada como não feita e não se acumula no dia seguinte.
-- Reunião e tarefa com horário ou prazo avisam 15 e 5 minutos antes. Importância alta toca como despertador por 1 minuto; as outras só notificam.
+- **Feriado** nacional ou da Bahia não conta para o que é da Sirtec: a tarefa pontual e o prazo passam para o dia seguinte, e o que se repete não acontece (a tarefa de todo mês passa para o dia seguinte). O que é pessoal continua valendo, e a reunião marcada para um feriado fica. Entra São João; Carnaval e Corpus Christi, não.
+- Reunião e tarefa com horário ou prazo tocam 15 e 5 minutos antes, no volume de alarme, e abrem a tela do alarme: por 1 minuto na importância alta e por 20 segundos nas outras. Com o celular em uso, a tela só abre com "Sobrepor a outros apps" liberado; sem isso, fica o aviso no topo, tocando do mesmo jeito.
+- Xiaomi, Redmi e POCO têm travas próprias (tela de bloqueio, segundo plano e início automático). O app pede cada uma na tela Dia, e em Ajustes dá para testar o alarme.
 - Se os dois aparelhos mudam a mesma tarefa, fica a mudança mais recente.
 
 ## Atualizar

@@ -14,7 +14,7 @@ const BASE = um(['2026-12-24', '2027-02-26']);
 
 const casos = [];
 for (let i = 0; i < 4000; i++) {
-  const base = R.somarDias(um(['2026-12-24', '2027-02-26', '2028-02-27', '2026-10-31', '2027-03-13']), entre(-3, 3));
+  const base = R.somarDias(um(['2026-12-24', '2027-01-01', '2027-02-26', '2027-03-26', '2027-07-02', '2027-11-18', '2028-02-27', '2026-10-31', '2027-03-13']), entre(-3, 3));
   const de = R.instante(base, hora()) + entre(-90000, 90000);
   const ate = de + um([1000, 60000, 20 * 60000, 3600000, 86400000, 9 * 86400000, 40 * 86400000]);
   const tarefas = [], feitas = [];
@@ -22,11 +22,12 @@ for (let i = 0; i < 4000; i++) {
     const pontual = sorteio() < 0.5;
     const repeticao = () => {
       const frequencia = um(['diaria', 'semanal', 'mensal']);
-      return { frequencia, diasSemana: frequencia === 'semanal' ? [0, 1, 2, 3, 4, 5, 6].filter(() => sorteio() < 0.4) : null, diaMes: frequencia === 'mensal' ? um([1, 15, 28, 29, 30, 31]) : null };
+      return { frequencia, diasSemana: frequencia === 'semanal' ? [0, 1, 2, 3, 4, 5, 6].filter(() => sorteio() < 0.4) : null, diaMes: frequencia === 'mensal' ? um([1, 2, 15, 20, 25, 28, 29, 30, 31]) : null };
     };
     const t = sorteio() < 0.35 ? { k: 'reuniao', id: `t${j}`, em: talvez(0.5, () => de + entre(-86400000, 3600000)) || 0, titulo: 'x', importancia: um(['alta', 'media', 'baixa']),
       data: R.somarDias(base, entre(-20, 5)), hora: hora(), fim: '23:59', link: null, local: null, frequencia: null, diasSemana: null, diaMes: null, excluida: sorteio() < 0.05 } : { k: 'tarefa', id: `t${j}`, em: talvez(0.5, () => de + entre(-86400000, 3600000)) || 0, titulo: 'x', importancia: um(['alta', 'media', 'baixa']),
       tipo: pontual ? 'pontual' : 'recorrente', data: R.somarDias(base, entre(-20, 5)), hora: talvez(0.75, hora), excluida: sorteio() < 0.05 };
+    t.categoria = um(['sirtec', 'sirtec', 'pessoal']);
     if (t.k === 'reuniao') {
       if (sorteio() < 0.6) Object.assign(t, repeticao());
       if (!t.frequencia && sorteio() < 0.3) feitas.push(R.idFeita(t.id, t.data));

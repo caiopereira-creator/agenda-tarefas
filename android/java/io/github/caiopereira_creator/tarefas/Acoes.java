@@ -7,6 +7,10 @@ import android.util.Log;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+
 /** O que os botões da notificação e da tela de alarme fazem, sem abrir o app. */
 final class Acoes {
     private Acoes() {}
@@ -30,9 +34,10 @@ final class Acoes {
             }
         }
         Notificador.cancelar(c, id);
+        Agendador.ajustarSom(c);
         Agendador.processar(c);
         SincroniaJob.agora(c);
-        AlarmeActivity.conferir();
+        AlarmeActivity.tirar(id);
         PrincipalActivity.avisarTela();
     }
 
@@ -42,7 +47,8 @@ final class Acoes {
         synchronized (Armazem.TRAVA) {
             try {
                 JSONObject e = Armazem.abrir(c);
-                e.getJSONObject("sonecas").put(id, new JSONObject()
+                if (Tarefa.TESTE.equals(id)) e.put("teste", agora + Agendador.SONECA);
+                else e.getJSONObject("sonecas").put(id, new JSONObject()
                         .put("quando", agora + Agendador.SONECA).put("criada", agora)
                         .put("dia", aviso.getString("dia")).put("hora", aviso.getString("hora"))
                         .put("tipo", aviso.getString("tipo")).put("evento", aviso.getLong("evento")));
@@ -53,6 +59,7 @@ final class Acoes {
             }
         }
         Notificador.cancelar(c, id);
+        Agendador.ajustarSom(c);
         Agendador.processar(c);
     }
 
@@ -67,5 +74,15 @@ final class Acoes {
             JSONObject e = Armazem.abrir(c);
             if (e.optJSONObject("tocando").remove(id) != null) Armazem.gravar(c);
         }
+        Agendador.ajustarSom(c);
+    }
+
+    /** Abriu o app ou tocou em parar o som: já viu o aviso. */
+    static void calarTudo(Context c) {
+        List<String> ids = new ArrayList<>();
+        synchronized (Armazem.TRAVA) {
+            for (Iterator<String> i = Armazem.abrir(c).optJSONObject("tocando").keys(); i.hasNext(); ) ids.add(i.next());
+        }
+        for (String id : ids) calar(c, id);
     }
 }

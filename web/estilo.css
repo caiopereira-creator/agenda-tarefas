@@ -68,7 +68,7 @@ input:not([type]), input[type=text], input[type=password], input[type=date], inp
   display: block; width: 100%; min-width: 0; height: 52px; padding: 0 14px; border: 1px solid var(--contorno); border-radius: 14px; background: var(--papel);
   color: var(--tinta); font-size: 17px; font-weight: 400; -webkit-appearance: none; appearance: none;
 }
-@media (pointer: coarse) { input[type=date], input[type=time] { display: flex; align-items: center; } } /* no Android, o texto ficava no alto do campo */
+.android input[type=date], .android input[type=time] { display: flex; align-items: center; } /* em bloco, o texto fica no alto do campo */
 textarea { height: auto; padding: 13px 14px; line-height: 24px; resize: none; overflow: hidden; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--acao); outline-offset: -1px; }
 .lado { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; }
@@ -145,6 +145,7 @@ strong.venceu { color: var(--perigo); }
 
 /* ---- dia ---- */
 .folha-do-dia { padding: 0 16px 16px; }
+.folha-do-dia > .nada { padding-top: 12px; }
 .folha-do-dia h2 { padding: 12px 0 2px; color: var(--roxo); font-size: 16px; line-height: 22px; font-weight: 700; }
 .liberar + .folha-do-dia { padding-top: 0; }
 
@@ -155,6 +156,7 @@ strong.venceu { color: var(--perigo); }
 .dia { display: grid; grid-template-columns: 62px minmax(0, 1fr); padding: 10px 12px 8px 16px; border-top: 1px solid var(--linha); }
 .dia.e-hoje { background: var(--roxo-fundo); }
 .dia .nada { padding: 6px 0 14px; font-size: 14px; line-height: 20px; }
+.dia div > .nada { padding-bottom: 2px; }
 .dia li { display: flex; align-items: center; min-height: 36px; }
 .dia .hora { flex: none; width: 42px; color: var(--apoio); font-size: 14px; line-height: 18px; }
 .dia .hora span { display: block; }
@@ -183,11 +185,15 @@ strong.venceu { color: var(--perigo); }
 .cadastrar .i { width: 20px; height: 20px; margin-right: 8px; }
 .pessoas { padding: 0 16px 16px; }
 .pessoa { margin-bottom: 10px; border: 1px solid var(--linha); border-radius: 18px; background: var(--papel); overflow: hidden; }
-.pessoa .cabeca { width: 100%; min-height: 60px; display: flex; align-items: center; padding: 0 14px 0 18px; }
-.pessoa .cabeca .titulo { flex: 1; min-width: 0; font-size: 17px; }
+.pessoa .cabeca { width: 100%; min-height: 60px; display: flex; align-items: center; padding: 8px 14px 8px 18px; }
+.pessoa .nome { flex: 1; min-width: 0; }
+.pessoa .cabeca .titulo { font-size: 17px; line-height: 22px; }
 .pessoa .cabeca .i { width: 20px; height: 20px; margin-left: 10px; color: var(--fraca); transition: transform .15s; }
 .pessoa [aria-expanded=true] .i { transform: rotate(180deg); }
+.pessoas h2 { padding: 4px 0 8px; color: var(--roxo); font-size: 16px; line-height: 22px; font-weight: 700; }
+.pessoas section + section { padding-top: 6px; }
 .quantas { flex: none; margin-left: 12px; color: var(--roxo); font-weight: 700; }
+.quantas.devendo { color: var(--perigo); }
 .ninguem .cabeca .titulo { color: var(--apoio); font-weight: 500; }
 .pessoa .aberta { border-top: 1px solid var(--linha); }
 .pessoa .linha { padding: 0 12px 0 10px; }
@@ -196,8 +202,10 @@ strong.venceu { color: var(--perigo); }
 .pessoa .editar { width: 100%; min-height: 50px; padding: 0 18px; border-top: 1px solid var(--linha); color: var(--acao); font-weight: 700; }
 
 .liberar { margin: 4px 16px 6px; padding: 14px; border: 1px solid #fcd34d; border-radius: 18px; background: #fffbeb; }
-.liberar li { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; font-size: 14px; }
-.liberar button { flex: none; min-height: 44px; margin-left: 12px; font-size: 15px; }
+.liberar li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; font-size: 14px; }
+.liberar li > span { flex: 1; min-width: 55%; }
+.liberar .ajuda { flex: 0 0 100%; }
+.liberar button { min-height: 44px; margin-left: auto; font-size: 15px; }
 
 /* ---- fichas ---- */
 dialog { padding: 0; border: 0; color: inherit; background: var(--papel); }
@@ -252,7 +260,7 @@ dialog h2 { font-size: 22px; line-height: 28px; font-weight: 700; outline: 0; }
 .caixa { width: calc(100% - 32px); max-width: 420px; max-height: calc(100% - 32px); margin: auto; padding: 22px 18px 18px; border-radius: 22px; overflow-y: auto; }
 .caixa h2 + p { margin-top: 2px; color: var(--apoio); }
 .caixa form > * + *:not(p) { margin-top: 16px; }
-.caixa form > .erro { margin-top: 10px; }
+.caixa form > .erro, .caixa form > .ajuda:not(:empty) { margin-top: 10px; }
 .caixa section { padding: 16px 0; border-bottom: 1px solid var(--linha); }
 .caixa section > * + * { margin-top: 10px; }
 .caixa section > .acoes { grid-auto-columns: auto; justify-content: start; }

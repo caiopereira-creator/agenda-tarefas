@@ -48,6 +48,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     private static final long ACESA_ALTA = 60_000L;
     private static final long ACESA_OUTRAS = 20_000L;
     private static final long JUNTOS = 10_000L;
+    private static final long SUSTO = 800L;
     private static WeakReference<AlarmeActivity> aberta = new WeakReference<>(null);
     private static final Map<String, Bundle> chegando = new LinkedHashMap<>(); // avisos que acabaram de sair
 
@@ -67,6 +68,8 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     private int recuoAlto;
     private int recuoBaixo;
     private SensorManager sensores;
+    private boolean visivel;
+    private long apareceu;
     private boolean noBolso;
     private long tocouNoBolso = -5_000L;
 
@@ -140,11 +143,29 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         }
         desenhar();
         contarTempo();
+        if (visivel) {
+            apareceu = SystemClock.elapsedRealtime();
+            assentar();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean temFoco) {
+        super.onWindowFocusChanged(temFoco);
+        if (temFoco) apareceu = SystemClock.elapsedRealtime();
+    }
+
+    /** Com esta tela aberta, o aviso flutuante só atrapalharia: fica a notificação comum embaixo. */
+    private void assentar() {
+        Agendador.tocarComTela(this);
+        for (String id : avisos.keySet()) Notificador.silenciar(this, id);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        visivel = true;
+        assentar();
         Sensor s = sensores.getDefaultSensor(Sensor.TYPE_PROXIMITY);
         if (s != null) sensores.registerListener(this, s, SensorManager.SENSOR_DELAY_NORMAL);
         relogio.post(passarTempo);
@@ -153,6 +174,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     @Override
     protected void onPause() {
         super.onPause();
+        visivel = false;
         sensores.unregisterListener(this);
         noBolso = false;
         relogio.removeCallbacks(passarTempo);
@@ -163,6 +185,17 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         super.onDestroy();
         relogio.removeCallbacksAndMessages(null);
         if (aberta.get() == this) aberta.clear();
+        if (isFinishing()) calar(); // botão voltar
+    }
+
+    @Override
+    protected void onUserLeaveHint() { // botão início
+        calar();
+    }
+
+    /** Já viu: para o som e deixa a notificação. */
+    private void calar() {
+        for (String id : avisos.keySet()) Acoes.calar(this, id);
     }
 
     @Override
@@ -182,13 +215,14 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     @Override
     public boolean onKeyDown(int tecla, KeyEvent e) {
         if (tecla == KeyEvent.KEYCODE_VOLUME_DOWN || tecla == KeyEvent.KEYCODE_VOLUME_UP) {
-            for (String id : avisos.keySet()) Acoes.calar(this, id);
+            calar();
             return true;
         }
         return super.onKeyDown(tecla, e);
     }
 
-    // Com o celular no bolso, a tela acesa não pode concluir uma tarefa sem querer: aí só vale o segundo toque.
+    // A tela não pode concluir uma tarefa sem querer: no bolso só vale o segundo toque e, com o celular em uso,
+    // o que a pessoa já ia tocar quando ela apareceu não conta.
     @Override
     public void onSensorChanged(SensorEvent e) {
         noBolso = e.values[0] < Math.min(5f, e.sensor.getMaximumRange());
@@ -237,6 +271,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
             JSONObject e = Armazem.abrir(this);
             Set<String> feitas = Armazem.feitas(e);
             for (String id : new ArrayList<>(avisos.keySet())) {
+                if (Tarefa.TESTE.equals(id)) continue;
                 Tarefa t = Armazem.tarefa(e, id);
                 if (t == null || !Planejador.pendente(t, LocalDate.parse(avisos.get(id).getString("dia")), feitas)) {
                     avisos.remove(id);
@@ -370,6 +405,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         abstract void tocar();
         @Override public void onClick(View v) {
             long agora = SystemClock.elapsedRealtime();
+            if (agora - apareceu < SUSTO) return;
             boolean segundo = agora - tocouNoBolso < 5_000L;
             tocouNoBolso = agora;
             if (!noBolso || segundo) tocar();

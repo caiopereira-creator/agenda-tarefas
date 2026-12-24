@@ -5,8 +5,9 @@ const R = require('../web/regras.js');
 
 const MIN = 60000;
 const em = (data, hora) => R.instante(data, hora);
-const pontual = (extra) => ({ id: 'p', tipo: 'pontual', titulo: 'x', importancia: 'alta', data: '2026-12-24', hora: null, adiada: 0, em: 0, ...extra });
-const recorrente = (extra) => ({ id: 'r', tipo: 'recorrente', titulo: 'x', importancia: 'media', data: '2026-12-01', hora: null, em: 0, ...extra });
+// "pessoal" não pula feriado: assim cada teste fala só da regra dele. Os feriados têm testes próprios.
+const pontual = (extra) => ({ id: 'p', tipo: 'pontual', titulo: 'x', categoria: 'pessoal', importancia: 'alta', data: '2026-12-24', hora: null, adiada: 0, em: 0, ...extra });
+const recorrente = (extra) => ({ id: 'r', tipo: 'recorrente', titulo: 'x', categoria: 'pessoal', importancia: 'media', data: '2026-12-01', hora: null, em: 0, ...extra });
 const estado = (tarefas, feitas = []) => ({ tarefas, feitas: new Set(feitas) });
 const horas = (avisos) => avisos.map((a) => `${R.dataDe(a.instante)} ${R.horaDe(a.instante)}`);
 
@@ -36,7 +37,7 @@ test('concluída para de passar para o dia seguinte', () => {
 
 test('cobrei: volta no dia e horário do prazo, sem perder a conta de adiamentos', () => {
   const t = pontual({ hora: '09:00', prazoData: '2026-12-26', prazoHora: '16:00' });
-  const c = R.cobrar(t, '2026-12-26', '2026-12-26', '16:00');
+  const c = R.cobrar(t, '2026-12-26', '10:00', '2026-12-26', '16:00');
   assert.equal(c.data, '2026-12-26'); assert.equal(c.hora, '16:00'); assert.equal(c.cobrada, true); assert.equal(c.adiada, 2);
   assert.deepEqual(horas(R.avisosEntre(estado([c]), em('2026-12-26', '12:00'), em('2026-12-26', '23:00'))), ['2026-12-26 15:45', '2026-12-26 15:55']);
   assert.match(R.textoAviso(R.proximoAviso(estado([c]), em('2026-12-26', '12:00')), em('2026-12-26', '15:45')), /^Cobrar de novo às 16:00, faltam 15 minutos$/);
@@ -171,4 +172,67 @@ test('o que se escreve no campo de anotar', () => {
   assert.deepEqual(R.lerAnotacao('https://meet.jit.si/sala'), { k: 'reuniao', link: 'https://meet.jit.si/sala', titulo: '' });
   const convite = 'Reunião de resultados Quinta-feira, 24 de dezembro 10:00 até 11:00 Fuso horário: America/Bahia Link da videochamada: https://meet.google.com/abc-defg-hij Ou disque: (BR) +55 11 4935-0000';
   assert.deepEqual(R.lerAnotacao(convite), { k: 'reuniao', link: 'https://meet.google.com/abc-defg-hij', titulo: '' });
+});
+
+test('feriados nacionais e da Bahia', () => {
+  const de2027 = [];
+  for (let d = '2027-01-01'; d <= '2027-12-31'; d = R.somarDias(d, 1)) if (R.feriado(d)) de2027.push(d.slice(5));
+  assert.deepEqual(de2027, ['01-01', '03-26', '04-21', '05-01', '06-24', '07-02', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25']);
+  assert.equal(R.feriado('2026-12-25'), 'Natal');
+  assert.equal(R.feriado('2027-02-09'), null); // Carnaval é ponto facultativo
+});
+
+test('pontual da Sirtec não cai em feriado: passa para o dia seguinte e não toca', () => {
+  const t = pontual({ categoria: 'sirtec', hora: '14:00' });
+  assert.deepEqual(R.situacao(t, '2026-12-25'), { data: '2026-12-26', adiada: 1, concluida: false });
+  assert.deepEqual(R.situacao(t, '2026-12-26'), { data: '2026-12-26', adiada: 1, concluida: false });
+  assert.deepEqual(R.situacao(t, '2026-12-27'), { data: '2026-12-27', adiada: 2, concluida: false });
+  assert.equal(R.tarefasDoDia(estado([t]), '2026-12-25', '2026-12-25').length, 0);
+  assert.equal(R.tarefasDoDia(estado([t]), '2026-12-26', '2026-12-25').length, 1);
+  assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '12:00'), em('2026-12-26', '23:00'))), ['2026-12-24 13:45', '2026-12-24 13:55', '2026-12-26 13:45', '2026-12-26 13:55']);
+  assert.equal(R.situacao(pontual({ categoria: 'sirtec', data: '2026-12-25' }), '2026-12-24').data, '2026-12-26'); // marcada no próprio feriado
+  assert.equal(R.situacao(pontual({ data: '2026-12-25' }), '2026-12-24').data, '2026-12-25'); // pessoal fica
+});
+
+test('o que se repete não acontece no feriado', () => {
+  const sirtec = (extra) => recorrente({ categoria: 'sirtec', hora: '08:00', ...extra });
+  assert.equal(R.ocorre(sirtec({ frequencia: 'diaria' }), '2026-12-25'), false);
+  assert.equal(R.ocorre(recorrente({ frequencia: 'diaria' }), '2026-12-25'), true); // pessoal
+  assert.equal(R.ocorre(sirtec({ frequencia: 'semanal', diasSemana: [5] }), '2026-12-25'), false);
+  const checkpoint = { id: 'm', k: 'reuniao', categoria: 'sirtec', data: '2026-12-01', hora: '08:00', fim: '08:30', frequencia: 'semanal', diasSemana: [1, 2, 3, 4, 5] };
+  assert.equal(R.ocorre(checkpoint, '2026-12-25'), false); assert.equal(R.ocorre(checkpoint, '2026-12-24'), true);
+  assert.equal(R.ocorre({ ...checkpoint, frequencia: null, data: '2026-12-25' }, '2026-12-25'), true); // marcada de propósito para o feriado
+  assert.deepEqual(R.ultimasOcorrencias(sirtec({ frequencia: 'diaria' }), new Set(), '2026-12-27', 3).map((o) => o.dia), ['2026-12-24', '2026-12-26', '2026-12-27']);
+});
+
+test('todo mês: a tarefa que cai em feriado passa para o dia seguinte', () => {
+  const t = recorrente({ categoria: 'sirtec', frequencia: 'mensal', diaMes: 1 });
+  assert.equal(R.ocorre(t, '2027-01-01'), false); assert.equal(R.ocorre(t, '2027-01-02'), true); assert.equal(R.ocorre(t, '2027-02-01'), true); assert.equal(R.ocorre(t, '2027-02-02'), false);
+  assert.equal(R.ocorre({ ...t, k: 'reuniao', hora: '08:00' }, '2027-01-02'), false);
+  assert.equal(R.ocorre({ ...t, diaMes: 25, data: '2026-12-26' }, '2026-12-26'), false); // o dia marcado foi antes de a tarefa existir
+});
+
+test('prazo em feriado vale no dia seguinte', () => {
+  const t = pontual({ categoria: 'sirtec', prazoData: '2026-12-25', prazoHora: '10:00' });
+  assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '08:00'), em('2026-12-31', '08:00'))), ['2026-12-26 09:45', '2026-12-26 09:55']);
+  assert.equal(R.devendoDesde(t, '2026-12-25', '23:00'), null); assert.equal(R.devendoDesde(t, '2026-12-26', '10:01'), '2026-12-26');
+});
+
+test('quem está devendo: passou do prazo ou, sem prazo, do dia', () => {
+  const com = pontual({ prazoData: '2026-12-26', prazoHora: '16:00' });
+  assert.equal(R.devendoDesde(com, '2026-12-26', '15:59'), null); assert.equal(R.devendoDesde(com, '2026-12-26', '16:01'), '2026-12-26'); assert.equal(R.devendoDesde(com, '2026-12-30', '08:00'), '2026-12-26');
+  assert.equal(R.devendoDesde(pontual({ prazoData: '2026-12-26' }), '2026-12-26', '23:59'), null); // sem horário, vale o dia inteiro
+  const sem = pontual({ hora: '09:00' });
+  assert.equal(R.devendoDesde(sem, '2026-12-24', '08:00'), null); assert.equal(R.devendoDesde(sem, '2026-12-24', '09:30'), '2026-12-24');
+  assert.equal(R.devendoDesde({ ...sem, concluidaEm: em('2026-12-25', '10:00') }, '2026-12-26', '08:00'), null);
+  assert.equal(R.devendoDesde(recorrente({ frequencia: 'diaria' }), '2026-12-26', '08:00'), null);
+});
+
+test('cobrar conta as vezes e não apaga desde quando está devendo', () => {
+  const t = pontual({ prazoData: '2026-12-24', prazoHora: '10:00' });
+  const antes = R.cobrar(t, '2026-12-24', '09:00', '2026-12-24', '10:00'); // cobrou antes de vencer
+  assert.equal(antes.cobrancas, 1); assert.equal(antes.devendoDesde, null);
+  const depois = R.cobrar(antes, '2026-12-26', '08:00', '2026-12-28', '10:00');
+  assert.equal(depois.cobrancas, 2); assert.equal(depois.devendoDesde, '2026-12-24'); assert.equal(R.devendoDesde(depois, '2026-12-27', '08:00'), '2026-12-24');
+  assert.equal(R.vezesCobrada({ cobrada: true }), 1); assert.equal(R.vezesCobrada({}), 0); // cobradas antes de existir a conta
 });

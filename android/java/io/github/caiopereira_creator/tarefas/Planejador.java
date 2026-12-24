@@ -34,15 +34,35 @@ final class Planejador {
         return dia.atTime(hora).atZone(zona).toInstant().toEpochMilli();
     }
 
+    /** Feriado não conta para o que é da Sirtec; o que é pessoal continua valendo. */
+    static boolean pula(Tarefa t, LocalDate dia) {
+        return !t.pessoal && Feriados.eh(dia);
+    }
+
+    /** O próprio dia ou, se for feriado, o primeiro depois dele que não é. */
+    static LocalDate diaValido(Tarefa t, LocalDate dia) {
+        while (pula(t, dia)) dia = dia.plusDays(1);
+        return dia;
+    }
+
     static boolean ocorre(Tarefa t, LocalDate dia) {
         if (t.reuniao && !t.recorrente) return dia.equals(t.data);
         if (!t.recorrente || dia.isBefore(t.data)) return false;
-        switch (t.frequencia) {
-            case "diaria": return true;
-            case "semanal": return t.dias[dia.getDayOfWeek().getValue() % 7]; // domingo = 0
-            case "mensal": return dia.getDayOfMonth() == Math.min(t.diaMes, dia.lengthOfMonth());
-            default: return false;
-        }
+        if ("mensal".equals(t.frequencia)) return ocorreNoMes(t, dia, dia) || ocorreNoMes(t, dia, dia.withDayOfMonth(1).minusDays(1));
+        if (pula(t, dia)) return false;
+        return "diaria".equals(t.frequencia) || "semanal".equals(t.frequencia) && t.dias[dia.getDayOfWeek().getValue() % 7]; // domingo = 0
+    }
+
+    /** Todo mês: se cair em feriado, a tarefa passa para o dia seguinte; a reunião não acontece. */
+    private static boolean ocorreNoMes(Tarefa t, LocalDate dia, LocalDate mes) {
+        LocalDate marcado = mes.withDayOfMonth(Math.min(t.diaMes, mes.lengthOfMonth()));
+        if (marcado.isBefore(t.data) || t.reuniao && pula(t, marcado)) return false;
+        return dia.equals(diaValido(t, marcado));
+    }
+
+    /** A pontual que falta fazer aparece neste dia? Em feriado não: ela fica para o dia seguinte. */
+    static boolean pontualEm(Tarefa t, LocalDate dia) {
+        return !pula(t, dia) && !diaValido(t, t.data).isAfter(dia);
     }
 
     /** A ocorrência deste dia ainda está para fazer? */
@@ -77,12 +97,14 @@ final class Planejador {
             if (t.hora != null) {
                 // Pontual não concluída passa para o dia seguinte no mesmo horário, então avisa todo dia até concluir.
                 String tipo = t.cobrada ? Aviso.COBRAR : Aviso.TAREFA;
-                for (LocalDate d = primeiro; !d.isAfter(ultimo); d = d.plusDays(1)) incluir(saida, t, d, t.hora, tipo, de, ate, zona);
+                for (LocalDate d = primeiro; !d.isAfter(ultimo); d = d.plusDays(1)) {
+                    if (!pula(t, d)) incluir(saida, t, d, t.hora, tipo, de, ate, zona);
+                }
             }
             boolean mesmoHorario = t.prazoHora != null && t.prazoHora.equals(t.hora)
                     && t.prazoData != null && !t.prazoData.isBefore(t.data);
             if (t.prazoData != null && t.prazoHora != null && !mesmoHorario) {
-                incluir(saida, t, t.prazoData, t.prazoHora, Aviso.PRAZO, de, ate, zona);
+                incluir(saida, t, diaValido(t, t.prazoData), t.prazoHora, Aviso.PRAZO, de, ate, zona);
             }
         } else if (t.hora != null) {
             String tipo = t.reuniao ? Aviso.REUNIAO : Aviso.TAREFA;
