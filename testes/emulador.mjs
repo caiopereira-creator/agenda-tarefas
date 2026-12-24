@@ -138,7 +138,7 @@ const doComputador = async (id, em, dados) => {
 };
 const as = (hora) => Date.parse(`2026-12-24T${hora}-03:00`);
 await passo('o Google dá ao celular o endereço para ser chamado', async () => {
-  await espera(async () => { if (estado().avisoEntregue) return true; tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); await dorme(10); return estado().avisoEntregue; }, 200, 'receber e entregar o endereço'); return `${estado().aviso.slice(0, 44)}...`;
+  await espera(async () => { if (estado().avisoEntregue) return true; tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); await dorme(10); return estado().avisoEntregue; }, 300, 'receber e entregar o endereço'); return `${estado().aviso.slice(0, 44)}...`;
 }, 'chamado');
 await passo('anotada no computador 3 minutos antes, com o app fechado: chega em segundos e toca na hora', async () => {
   sh('input keyevent KEYCODE_HOME'); await relogio('2026-12-24 08:32:00'); const demorou = await doComputador('pc-1', as('08:32:02'), { titulo: 'Teste do computador', hora: '08:35' }); confere(!notificacoes().some((x) => x.titulo.includes('Teste do computador')), 'tocou antes da hora');
@@ -152,6 +152,10 @@ await passo('chegou depois do horário: toca assim que chega', async () => {
 await passo('com o celular parado, economizando energia, também chega', async () => {
   sh('dumpsys battery unplug'); sh('input keyevent KEYCODE_SLEEP'); await dorme(3); const como = sh('dumpsys deviceidle force-idle'); await dorme(2); const demorou = await doComputador('pc-3', as('08:41:00'), { titulo: 'Com o celular parado', hora: '20:00' }); sh('dumpsys deviceidle unforce'); sh('dumpsys battery reset'); sh('input keyevent KEYCODE_WAKEUP'); await dorme(1); sh('wm dismiss-keyguard');
   await doComputador('pc-3', as('08:41:30'), { concluidaEm: as('08:41:30') }); return `${como}; chegou em ${demorou}`;
+}, 'chamado');
+await passo('endereço que deixou de valer é trocado sozinho', async () => {
+  const antes = estado().aviso; await banco('matar_endereco', { p_token: 't1' }); await espera(async () => { tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); await dorme(6); const e = estado(); return e.avisoEntregue && e.aviso !== antes; }, 150, 'trocar o endereço');
+  return `chegou em ${await doComputador('pc-4', as('08:42:00'), { titulo: 'Pelo endereço novo', concluidaEm: as('08:42:00') })}`;
 }, 'chamado');
 
 sh('locksettings set-pin 1234'); await dorme(1);

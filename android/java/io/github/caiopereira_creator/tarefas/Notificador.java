@@ -18,6 +18,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -182,8 +183,9 @@ final class Notificador {
         }
     }
 
-    /** Tira da tela o que já foi concluído ou excluído em outro lugar. */
+    /** Tira da tela, e cala, o que já foi concluído ou excluído em outro lugar. */
     static void limparResolvidas(Context c) {
+        List<String> resolvidas = new ArrayList<>();
         synchronized (Armazem.TRAVA) {
             JSONObject e = Armazem.abrir(c);
             Set<String> feitas = Armazem.feitas(e);
@@ -192,9 +194,12 @@ final class Notificador {
                 String dia = s.getNotification().extras.getString("dia");
                 if (s.getTag() == null || dia == null || Tarefa.TESTE.equals(s.getTag())) continue;
                 Tarefa t = Armazem.tarefa(e, s.getTag());
-                if (t == null || !Planejador.pendente(t, LocalDate.parse(dia), feitas)) nm.cancel(s.getTag(), s.getId());
+                if (t != null && Planejador.pendente(t, LocalDate.parse(dia), feitas)) continue;
+                nm.cancel(s.getTag(), s.getId());
+                resolvidas.add(s.getTag());
             }
         }
+        for (String id : resolvidas) Acoes.esquecerToque(c, id);
         AlarmeActivity.conferir();
     }
 

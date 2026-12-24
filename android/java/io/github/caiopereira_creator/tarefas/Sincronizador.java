@@ -161,6 +161,7 @@ final class Sincronizador {
                     if (!primeiraVez) e.getJSONObject("novos").put(x.getString("id"), true);
                 }
             }
+            if (e.optBoolean("avisoEntregue") && !resposta.optBoolean("aviso", true)) Chamado.esquecerEndereco(e);
             e.put("cursor", Math.max(e.optLong("cursor"), resposta.getLong("cursor")));
             e.put("ultimaSync", System.currentTimeMillis());
             limparAntigos(registros);

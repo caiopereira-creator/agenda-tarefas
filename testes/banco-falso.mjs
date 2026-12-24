@@ -24,6 +24,7 @@ const FUNCOES = {
   tarefas_entrar: ({ p_usuario, p_senha }) => (p_usuario.toLowerCase() === conta.usuario && p_senha === conta.senha ? abrir() : { erro: 'acesso_negado' }),
   tarefas_sair: ({ p_token }) => { sessoes.delete(p_token); enderecos.delete(p_token); return { ok: true }; },
   tarefas_avisar_em: ({ p_token, p_endereco }) => { if (!sessoes.has(p_token)) return { erro: 'sessao_invalida' }; enderecos.set(p_token, p_endereco); return { ok: true }; },
+  matar_endereco: ({ p_token }) => ({ ok: enderecos.delete(p_token) }), // como quando o Google diz que ele não existe mais
   'tarefas-avisar': async ({ token, urgente }) => ({ avisados: await Promise.all([...enderecos].filter(([s]) => s !== token).map(([, endereco]) => chamar(endereco, CHAVE, urgente))) }),
   tarefas_sincronizar: ({ p_token, p_cursor, p_mudancas }) => {
     if (!sessoes.has(p_token)) return { erro: 'sessao_invalida' };
@@ -31,7 +32,7 @@ const FUNCOES = {
       const atual = registros.get(m.id);
       if (!atual || m.em > atual.em) registros.set(m.id, { ...m, ordem: ++ordem });
     }
-    return { cursor: ordem, registros: [...registros.values()].filter((r) => r.ordem > p_cursor).map(({ id, dados, em }) => ({ id, dados, em })) };
+    return { cursor: ordem, aviso: enderecos.has(p_token), registros: [...registros.values()].filter((r) => r.ordem > p_cursor).map(({ id, dados, em }) => ({ id, dados, em })) };
   },
 };
 

@@ -1,5 +1,6 @@
 package io.github.caiopereira_creator.tarefas;
 
+import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -23,6 +24,7 @@ public final class Chamado extends BroadcastReceiver {
     private static final String GOOGLE = "com.google.android.gms";
     private static final String CHEGOU_ENDERECO = "com.google.android.c2dm.intent.REGISTRATION";
     private static final long VALE = 3 * Planejador.DIA; // depois disso confere se o endereço ainda é o mesmo
+    private static final long INTERVALO = Planejador.MINUTO; // entre um pedido sem resposta e o próximo
     private static final long LIMITE = 8_000L; // o Android dá 10 segundos para quem é chamado
 
     static void pedirEndereco(Context c) {
@@ -31,17 +33,17 @@ public final class Chamado extends BroadcastReceiver {
         synchronized (Armazem.TRAVA) {
             JSONObject e = Armazem.abrir(c);
             chave = e.optString("avisoChave");
-            if (chave.isEmpty() || Armazem.texto(e, "token") == null || System.currentTimeMillis() - e.optLong("avisoEm") < VALE) return;
+            long agora = System.currentTimeMillis();
+            if (chave.isEmpty() || Armazem.texto(e, "token") == null) return;
+            if (agora - e.optLong("avisoEm") < VALE || Math.abs(agora - e.optLong("avisoPedido")) < INTERVALO) return;
             id = e.optString("avisoId");
-            if (id.isEmpty()) {
-                id = UUID.randomUUID().toString();
-                try {
-                    e.put("avisoId", id);
-                } catch (JSONException erro) {
-                    throw new IllegalStateException(erro);
-                }
-                Armazem.gravar(c);
+            if (id.isEmpty()) id = UUID.randomUUID().toString();
+            try {
+                e.put("avisoId", id).put("avisoPedido", agora);
+            } catch (JSONException erro) {
+                throw new IllegalStateException(erro);
             }
+            Armazem.gravar(c);
         }
         c.sendBroadcast(new Intent("com.google.iid.TOKEN_REQUEST").setPackage(GOOGLE)
                 .putExtra("app", PendingIntent.getBroadcast(c, 0, new Intent(), PendingIntent.FLAG_IMMUTABLE)) // diz quem está pedindo
@@ -54,7 +56,8 @@ public final class Chamado extends BroadcastReceiver {
     @Override
     public void onReceive(Context contexto, Intent i) {
         final Context c = contexto.getApplicationContext();
-        if (CHEGOU_ENDERECO.equals(i.getAction())) guardar(c, i);
+        if (CHEGOU_ENDERECO.equals(i.getAction()) && !guardar(c, i)) return;
+        if (isOrderedBroadcast()) setResultCode(Activity.RESULT_OK); // o Google espera saber que chegou
         final PendingResult espera = goAsync();
         final AtomicBoolean pronto = new AtomicBoolean();
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
@@ -72,23 +75,30 @@ public final class Chamado extends BroadcastReceiver {
         });
     }
 
-    private static void guardar(Context c, Intent i) {
+    /** O banco avisou que o endereço não existe mais: da próxima vez, pede outro. */
+    static void esquecerEndereco(JSONObject e) {
+        for (String campo : new String[]{"aviso", "avisoEntregue", "avisoId", "avisoEm", "avisoPedido"}) e.remove(campo);
+    }
+
+    private static boolean guardar(Context c, Intent i) {
         String resposta = i.getStringExtra("registration_id");
         if (resposta == null) {
             Log.w("Tarefas", "O Google não deu o endereço de avisos: " + i.getStringExtra("error"));
-            return;
+            return false;
         }
         synchronized (Armazem.TRAVA) {
             try {
                 JSONObject e = Armazem.abrir(c);
-                String antes = "0:" + e.optString("avisoId") + ":"; // vem o "kid" do pedido na frente
-                String senha = resposta.startsWith(antes) ? resposta.substring(antes.length()) : resposta;
-                e.put("aviso", "https://fcm.googleapis.com/fcm/send/" + senha).put("avisoEm", System.currentTimeMillis());
+                String[] partes = resposta.split(":", 3); // na frente vem o "kid" do pedido: "0:id:endereço"
+                boolean comPedido = partes.length == 3 && "0".equals(partes[0]);
+                if (comPedido && !partes[1].equals(e.optString("avisoId"))) return false; // resposta de um pedido antigo
+                e.put("aviso", "https://fcm.googleapis.com/fcm/send/" + (comPedido ? partes[2] : resposta)).put("avisoEm", System.currentTimeMillis());
                 e.remove("avisoEntregue");
                 Armazem.gravar(c);
             } catch (JSONException erro) {
                 Log.e("Tarefas", "guardar o endereço de avisos", erro);
             }
         }
+        return true;
     }
 }
