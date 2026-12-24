@@ -116,23 +116,6 @@
     return itens.sort(comparar);
   }
 
-  // Cobrar é a tarefa que depende de outra pessoa: tem responsável, já foi cobrada ou o prazo chegou.
-  const paraCobrar = (t, hoje) => t.tipo === 'pontual' && (!!t.responsavel || !!t.cobrada || (!!t.prazoData && t.prazoData <= hoje));
-
-  // A tela Agora. Recebe a agenda de hoje e põe cada item num lugar só.
-  function separarDia(itens, hora, hoje) {
-    const pendentes = itens.filter((i) => !i.feita && !(i.reuniao && i.t.fim <= hora));
-    const foco = pendentes.find((i) => i.reuniao && i.hora <= hora) || pendentes.find((i) => i.hora && i.hora >= hora) || null;
-    const saida = { foco, cobrar: [], passou: [], depois: [], semHora: [], feitas: itens.filter((i) => i.feita) };
-    for (const i of pendentes) {
-      if (i === foco) continue;
-      if (!i.reuniao && paraCobrar(i.t, hoje)) saida.cobrar.push(i);
-      else if (!i.hora) saida.semHora.push(i);
-      else saida[i.hora < hora && !i.reuniao ? 'passou' : 'depois'].push(i);
-    }
-    return saida;
-  }
-
   // Tarefas em aberto de cada pessoa. A chave '' é das que estão sem responsável (ou com um que foi excluído).
   function abertasPorPessoa(estado) {
     const saida = { '': [] };
@@ -229,6 +212,7 @@
       return null;
     }
   }
+  const REUNIAO = ['Google Meet', 'Microsoft Teams', 'Zoom', 'WhatsApp', 'Webex'];
   function servicoDoLink(link) {
     const h = new URL(link).hostname.replace(/^www\./, '');
     if (h === 'meet.google.com') return 'Google Meet';
@@ -239,9 +223,21 @@
     return h;
   }
 
+  // O campo "Anote ou cole um link de reunião". Link de reunião começa uma reunião; o resto é uma tarefa.
+  function lerAnotacao(texto) {
+    const s = String(texto || '').trim().replace(/\s+/g, ' ');
+    const link = lerLink(s);
+    const resto = s.replace(/https?:\/\/\S+/i, '').trim(); // sem https, o endereço continua aqui
+    if (link && (REUNIAO.includes(servicoDoLink(link)) || !resto)) {
+      const nome = resto === s ? '' : resto.replace(/^[\s:;,.-]+|[\s:;,.-]+$/g, '');
+      return { k: 'reuniao', link, titulo: nome.length > 60 ? '' : nome }; // texto longo é o convite inteiro, não o nome
+    }
+    return { k: 'tarefa', titulo: s.slice(0, 200) };
+  }
+
   return {
     MINUTO, PESO, somarDias, diferencaDias, diaDaSemana, ultimoDiaDoMes, dataDe, horaDe, instante,
-    situacao, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia, separarDia,
-    abertasPorPessoa, avisosEntre, proximoAviso, textoAviso, lerLink, servicoDoLink,
+    situacao, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia,
+    abertasPorPessoa, avisosEntre, proximoAviso, textoAviso, lerLink, servicoDoLink, lerAnotacao,
   };
 });

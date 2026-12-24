@@ -18,6 +18,9 @@ Agenda de tarefas e reuniões, em webapp e APK Android, com tudo igual nos dois.
 
 - **Pontual** não concluída passa sozinha para o dia seguinte, no mesmo horário, e conta "Adiada N vezes".
 - **Cobrei** tira a tarefa de onde está e coloca no dia e horário do prazo, para cobrar de novo.
+- **Dia** é uma lista só: com horário, sem horário e feitas. O botão Cobrei aparece nas tarefas com responsável, com prazo ou já cobradas; nas outras, fica dentro da ficha.
+- **Anotar**: link de reunião colado no campo abre uma reunião; qualquer outro texto abre uma tarefa.
+- **Semana** tem o filtro Só reuniões. Tocar no número do dia abre a lista dele.
 - **Reunião** tem começo, fim, link ou local, e pode se repetir. Quem entra pelo botão não recebe o aviso seguinte.
 - **Responsável** é escolhido na tarefa. A aba Responsáveis conta as tarefas em aberto de cada pessoa.
 - **Recorrente** não feita fica registrada como não feita e não se acumula no dia seguinte.

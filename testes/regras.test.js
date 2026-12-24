@@ -136,17 +136,6 @@ test('reunião que se repete: avisa em cada dia e para no dia em que já entrou'
   assert.equal(R.agendaDoDia(e, '2027-01-02', '2026-12-28').length, 0); // sábado
 });
 
-test('tela Agora: cada item num lugar só', () => {
-  const hoje = '2026-12-28';
-  const e = { reunioes: [reuniao({ id: 'cedo' }), reuniao({ id: 'curso', hora: '09:00', fim: '10:00' }), reuniao({ id: 'tarde', hora: '14:00', fim: '15:00' })], feitas: new Set(),
-    tarefas: [pontual({ id: 'atrasou', data: hoje, hora: '08:30' }), pontual({ id: 'joao', data: hoje, hora: '16:00', responsavel: 'j' }), pontual({ id: 'venceu', data: hoje, prazoData: '2026-12-27' }),
-      pontual({ id: 'prazoLonge', data: hoje, prazoData: '2027-01-20' }), pontual({ id: 'feita', data: hoje, concluidaEm: em(hoje, '08:00') }), recorrente({ id: 'rotina', data: '2026-12-01', frequencia: 'diaria', hora: '17:00' })] };
-  const ver = (hora) => { const s = R.separarDia(R.agendaDoDia(e, hoje, hoje), hora, hoje); return { ...Object.fromEntries(['cobrar', 'passou', 'depois', 'semHora', 'feitas'].map((c) => [c, s[c].map((i) => i.t.id)])), foco: s.foco && s.foco.t.id }; };
-  assert.deepEqual(ver('09:20'), { foco: 'curso', cobrar: ['joao', 'venceu'], passou: ['atrasou'], depois: ['tarde', 'rotina'], semHora: ['prazoLonge'], feitas: ['feita'] });
-  assert.equal(ver('10:00').foco, 'tarde'); // a que acabou sai da tela
-  assert.deepEqual([ver('16:00').foco, ver('17:01').foco], ['joao', null]);
-});
-
 test('tarefas em aberto por responsável', () => {
   const e = estado([pontual({ id: 'a', responsavel: 'j' }), pontual({ id: 'b', responsavel: 'j', concluidaEm: 1 }), recorrente({ id: 'c', responsavel: 'j', frequencia: 'diaria' }), pontual({ id: 'd' }), pontual({ id: 'e', responsavel: 'excluida' })]);
   const por = R.abertasPorPessoa(Object.assign(e, { pessoas: [{ id: 'j' }, { id: 'm' }] }));
@@ -168,4 +157,18 @@ test('link da reunião', () => {
 test('horário mais um tanto não passa da meia-noite', () => {
   assert.equal(R.horaMais('08:00', 30), '08:30');
   assert.equal(R.horaMais('23:45', 30), '23:59');
+});
+
+test('o que se escreve no campo de anotar', () => {
+  assert.deepEqual(R.lerAnotacao('  Ligar  para o Marcos '), { k: 'tarefa', titulo: 'Ligar para o Marcos' });
+  assert.deepEqual(R.lerAnotacao(''), { k: 'tarefa', titulo: '' });
+  assert.deepEqual(R.lerAnotacao('Conferir relatorio.pdf'), { k: 'tarefa', titulo: 'Conferir relatorio.pdf' });
+  assert.deepEqual(R.lerAnotacao('relatorio.pdf'), { k: 'tarefa', titulo: 'relatorio.pdf' });
+  assert.deepEqual(R.lerAnotacao('Ver https://sirtec.com.br/aviso com a equipe'), { k: 'tarefa', titulo: 'Ver https://sirtec.com.br/aviso com a equipe' });
+  assert.deepEqual(R.lerAnotacao('https://meet.google.com/abc-defg-hij'), { k: 'reuniao', link: 'https://meet.google.com/abc-defg-hij', titulo: '' });
+  assert.deepEqual(R.lerAnotacao('meet.google.com/abc-defg-hij'), { k: 'reuniao', link: 'https://meet.google.com/abc-defg-hij', titulo: '' });
+  assert.deepEqual(R.lerAnotacao('Checkpoint: https://meet.google.com/abc-defg-hij'), { k: 'reuniao', link: 'https://meet.google.com/abc-defg-hij', titulo: 'Checkpoint' });
+  assert.deepEqual(R.lerAnotacao('https://meet.jit.si/sala'), { k: 'reuniao', link: 'https://meet.jit.si/sala', titulo: '' });
+  const convite = 'Reunião de resultados Quinta-feira, 24 de dezembro 10:00 até 11:00 Fuso horário: America/Bahia Link da videochamada: https://meet.google.com/abc-defg-hij Ou disque: (BR) +55 11 4935-0000';
+  assert.deepEqual(R.lerAnotacao(convite), { k: 'reuniao', link: 'https://meet.google.com/abc-defg-hij', titulo: '' });
 });

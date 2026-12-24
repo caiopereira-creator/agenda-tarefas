@@ -71,7 +71,7 @@ const AJUDA = `const $=(s)=>document.querySelector(s); const poe=(s,v)=>{$(s).va
 const nova = (t) => naTela(`(()=>{${AJUDA} $('#nova').click(); $('#ficha [name=tipo][value=${t.tipo || 'tarefa'}]').click(); poe('#f-titulo', ${JSON.stringify(t.titulo)}); poe('#f-importancia','${t.imp}'); poe('#f-categoria','${t.cat || 'sirtec'}');
   poe('#f-frequencia','${t.freq || 'nao'}'); poe('#f-hora','${t.hora || ''}'); poe('#f-fim','${t.fim || ''}'); poe('#f-link','${t.link || ''}'); poe('#f-prazo-data','${t.pd || ''}'); poe('#f-prazo-hora','${t.ph || ''}');
   ${t.quem ? `const quem=[...$('#f-responsavel').options].find((o)=>o.text==='${t.quem}'); poe('#f-responsavel', quem ? quem.value : 'novo'); poe('#f-pessoa','${t.quem}');` : ''} $('#ficha-salvar').click(); return $('#ficha').open ? $('#ficha-erro').textContent : $('#recado').textContent;})()`);
-const tela = (nome) => naTela(`document.querySelector('[data-tela=${nome}]').click()`);
+const tela = (nome) => naTela(`document.querySelector('.abas [data-tela=${nome}]').click()`);
 const xmlDaTela = () => { tenta(() => sh('uiautomator dump /sdcard/tela.xml')); return tenta(() => sh('cat /sdcard/tela.xml'), ''); };
 const despertador = () => sh('dumpsys audio').split('\n').filter((l) => /USAGE_ALARM/.test(l) && /state:started/.test(l)).length > 0;
 const abrirApp = async () => { sh(`am start -W -n ${PACOTE}/.PrincipalActivity`); await espera(() => naTela('document.readyState==="complete"'), 40, 'o app abrir'); };
@@ -98,9 +98,16 @@ await passo('anota as tarefas e marca o alarme', async () => {
   await nova({ titulo: 'Conferir EPI da equipe nova', imp: 'media' });
   await nova({ titulo: 'Comprar água', imp: 'baixa', cat: 'pessoal', hora: '09:30' });
   const recado = await nova({ titulo: 'Ligar para o supervisor de Itaberaba', imp: 'alta', hora: '09:00', pd: '2026-12-24', ph: '16:00', quem: 'João Batista' });
-  await dorme(1); foto('hoje'); await tela('semana'); await dorme(1); foto('semana'); await tela('responsaveis'); await dorme(1); foto('responsaveis'); await tela('agora');
+  await dorme(1); foto('hoje'); await tela('semana'); await dorme(1); foto('semana'); await tela('responsaveis'); await dorme(1); foto('responsaveis'); await tela('dia');
   confere(recado === 'Tarefa salva. Toca hoje às 08:45', recado);
   const p = proximoAlarme(); confere(!p || p.endsWith('08:45:00'), `próximo alarme às ${p}`); return `próximo alarme ${p}`;
+});
+await passo('o campo de anotar fica acima do teclado e abre a ficha', async () => {
+  sh('settings put secure show_ime_with_hard_keyboard 1'); const web = xmlDaTela().match(/class="android\.webkit\.WebView"[^>]*?bounds="\[(\d+),(\d+)\]/).slice(1).map(Number);
+  const campo = () => naTela(`(()=>{const r=document.querySelector('#anotar-texto').getBoundingClientRect(); return {x:(r.left+r.width/2)*devicePixelRatio, y:(r.top+r.height/2)*devicePixelRatio, fim:r.bottom, alto:innerHeight, foco:document.activeElement.id};})()`);
+  const antes = await campo(); sh(`input tap ${Math.round(web[0] + antes.x)} ${Math.round(web[1] + antes.y)}`); const depois = await espera(async () => { const c = await campo(); return c.alto < antes.alto - 100 && c; }, 20, 'o teclado abrir'); await dorme(1); foto('teclado');
+  confere(depois.foco === 'anotar-texto' && depois.fim <= depois.alto, JSON.stringify(depois)); sh('input text Escala'); sh('input keyevent KEYCODE_ENTER'); await dorme(1.5); foto('ficha-pelo-campo');
+  const abriu = await naTela(`document.querySelector('#ficha').open && document.querySelector('#f-titulo').value`); await naTela(`document.querySelector('#ficha').close(); document.querySelector('#anotar-texto').value=''; document.activeElement.blur()`); confere(abriu === 'Escala', `abriu com ${abriu}`);
 });
 await passo('envia ao banco', async () => { await espera(() => !Object.values(estado().registros).some((r) => r.sujo), 20, 'enviar tudo'); });
 
@@ -151,14 +158,14 @@ await passo('reunião com o celular em uso: Entrar direto da notificação', asy
   await espera(() => Object.values(estado().registros).some((x) => x.dados.k === 'feita' && x.dados.tarefa === tarefa('Alinhamento com o RH').id), 10, 'marcar que entrou'); await dorme(2); const onde = naFrente(); confere(!onde.includes(PACOTE), onde); sh('input keyevent KEYCODE_HOME'); return `abriu ${onde}`;
 });
 await passo('Cobrei: volta no horário do prazo', async () => {
-  await abrirApp(); await tela('tarefas'); await espera(() => naTela(`!!document.querySelector('.cobrei[aria-label*=Itaberaba]')`), 10, 'botão Cobrei');
+  await abrirApp(); await tela('dia'); await espera(() => naTela(`!!document.querySelector('.cobrei[aria-label*=Itaberaba]')`), 10, 'botão Cobrei');
   await naTela(`document.querySelector('.cobrei[aria-label*=Itaberaba]').click()`); await dorme(1.5); foto('cobrei'); await naTela(`document.querySelector('#form-cobrar .principal').click()`); await dorme(1); foto('cobrada');
   const t = tarefa('Ligar para o supervisor de Itaberaba'); confere(t.hora === '16:00' && t.cobrada, JSON.stringify(t)); await bloquear(); await relogio('2026-12-24 15:44:56'); await alarmeNaTela(); await dorme(1.5); foto('cobrar-de-novo');
   confere(notificacoes().some((x) => x.texto === 'Cobrar de novo às 16:00, faltam 15 minutos. Responsável: João Batista'), JSON.stringify(notificacoes())); await tocar('Fechar');
 });
 await passo('manhã seguinte: resumo do dia e tarefa adiada', async () => {
   await bloquear(); await relogio('2026-12-25 06:59:56'); const r = await espera(() => notificacoes().find((x) => x.canal === 'resumo_1'), 30, 'resumo da manhã'); await desbloquear(); sh('cmd statusbar expand-notifications'); await dorme(2); foto('resumo-da-manha'); sh('cmd statusbar collapse');
-  await abrirApp(); await tela('tarefas'); await dorme(2); foto('dia-seguinte'); confere((await naTela(`document.querySelector('#corpo').textContent`)).includes('adiada 1 vez'), 'não contou o adiamento'); return r.titulo;
+  await abrirApp(); await tela('dia'); await dorme(2); foto('dia-seguinte'); confere((await naTela(`document.querySelector('#corpo').textContent`)).includes('adiada 1 vez'), 'não contou o adiamento'); return r.titulo;
 });
 await passo('tarefa anotada no computador ganha alarme depois da sincronização', async () => {
   const em = Date.parse('2026-12-25T07:05:00-03:00'); await relogio('2026-12-25 07:06:00');
