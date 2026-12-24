@@ -82,6 +82,7 @@ anota(`Android ${sh('getprop ro.build.version.release')} (API ${sh('getprop ro.b
 const API = Number(sh('getprop ro.build.version.sdk'));
 adb('root'); await dorme(2); adb('wait-for-device');
 sh('settings put global auto_time 0'); sh('settings put global auto_time_zone 0'); sh('setprop persist.sys.timezone America/Bahia'); tenta(() => sh('cmd alarm set-timezone America/Bahia')); sh('settings put system time_12_24 24'); sh('settings put system screen_off_timeout 600000');
+sh('settings put global hide_error_dialogs 1'); // o emulador às vezes trava o próprio launcher e a janela dele cobre o app
 tenta(() => sh('cmd statusbar collapse')); await relogio('2026-12-24 08:30:00');
 
 await passo('instala', () => { adb('install', '-r', '-g', APK); });
@@ -153,7 +154,7 @@ await passo('reunião no bloqueio: Entrar pede o desbloqueio, abre o link e cala
   sh('input keyevent KEYCODE_HOME'); await relogio('2026-12-24 09:54:56'); await dorme(12); confere(!notificacoes().some((x) => x.titulo.includes('Reunião de resultados')), 'avisou de novo'); return `abriu ${onde}`;
 });
 await passo('reunião com o celular em uso: Entrar direto da notificação', async () => {
-  await abrirApp(); const r = await nova({ titulo: 'Alinhamento com o RH', tipo: 'reuniao', imp: 'media', hora: '10:30', fim: '11:00', link: 'https://meet.google.com/xyz-abcd-efg' }); confere(r === 'Reunião salva. Avisa hoje às 10:15', r); sh('input keyevent KEYCODE_HOME'); await dorme(1);
+  await abrirApp(); const r = await nova({ titulo: 'Alinhamento com o RH', tipo: 'reuniao', imp: 'media', hora: '10:30', fim: '11:00', link: 'https://meet.google.com/xyz-abcd-efg' }); confere(r === 'Reunião salva. Avisa hoje às 10:15', r); sh('input keyevent KEYCODE_HOME'); sh(`service call notification 1 s16 ${PACOTE} i32 0`); await dorme(1); // tira a notificação antiga, para a gaveta mostrar só esta
   await relogio('2026-12-24 10:14:56'); await espera(() => notificacoes().some((x) => x.titulo.includes('Alinhamento')), 15, 'avisar'); await dorme(1.5); foto('reuniao-em-uso'); sh('cmd statusbar expand-notifications'); await dorme(2); foto('reuniao-na-gaveta'); await tocar('Entrar');
   await espera(() => Object.values(estado().registros).some((x) => x.dados.k === 'feita' && x.dados.tarefa === tarefa('Alinhamento com o RH').id), 10, 'marcar que entrou'); await dorme(2); const onde = naFrente(); confere(!onde.includes(PACOTE), onde); sh('input keyevent KEYCODE_HOME'); return `abriu ${onde}`;
 });

@@ -480,7 +480,7 @@
     $('#ficha').showModal();
     crescerTitulo();
     $('#ficha .miolo').scrollTop = 0;
-    if (novo && !(dedo.matches && base.titulo)) $('#f-titulo').focus();
+    if (novo) $(dedo.matches && base.titulo ? '#ficha .miolo' : '#f-titulo').focus(); // com o nome já escrito, o celular não abre o teclado
   }
 
   function crescerTitulo() {
