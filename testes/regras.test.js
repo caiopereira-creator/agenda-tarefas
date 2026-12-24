@@ -118,3 +118,49 @@ test('texto do aviso', () => {
   assert.equal(R.textoAviso(a, a.evento), 'Às 09:00, é agora');
   assert.equal(R.textoAviso(a, a.evento + 6 * MIN), 'Às 09:00, já passou do horário');
 });
+
+const reuniao = (extra) => ({ k: 'reuniao', id: 'm', titulo: 'x', importancia: 'alta', data: '2026-12-28', hora: '08:00', fim: '08:30', frequencia: null, em: 0, ...extra });
+
+test('reunião avulsa: só no dia dela, sem passar para o dia seguinte', () => {
+  const e = { tarefas: [], reunioes: [reuniao()], feitas: new Set() };
+  assert.equal(R.agendaDoDia(e, '2026-12-28', '2026-12-28').length, 1);
+  assert.equal(R.agendaDoDia(e, '2026-12-29', '2026-12-29').length, 0);
+  assert.deepEqual(horas(R.avisosEntre(e, em('2026-12-20', '00:00'), em('2027-01-20', '00:00'))), ['2026-12-28 07:45', '2026-12-28 07:55']);
+  assert.equal(R.textoAviso(R.proximoAviso(e, em('2026-12-28', '00:00')), em('2026-12-28', '07:45')), 'Reunião às 08:00, faltam 15 minutos');
+});
+
+test('reunião que se repete: avisa em cada dia e para no dia em que já entrou', () => {
+  const m = reuniao({ frequencia: 'semanal', diasSemana: [1, 2, 3, 4, 5] });
+  const e = { tarefas: [], reunioes: [m], feitas: new Set(['m|2026-12-28']) };
+  assert.deepEqual(horas(R.avisosEntre(e, em('2026-12-28', '00:00'), em('2026-12-30', '00:00'))), ['2026-12-29 07:45', '2026-12-29 07:55']);
+  assert.equal(R.agendaDoDia(e, '2027-01-02', '2026-12-28').length, 0); // sábado
+});
+
+test('blocos sobrepostos dividem a largura', () => {
+  const b = [{ topo: 0, altura: 60 }, { topo: 30, altura: 60 }, { topo: 70, altura: 30 }, { topo: 200, altura: 50 }];
+  R.encaixar(b);
+  assert.deepEqual(b.map((x) => [x.coluna, x.colunas]), [[0, 2], [1, 2], [0, 2], [0, 1]]);
+});
+
+test('tarefas em aberto por responsável', () => {
+  const e = estado([pontual({ id: 'a', responsavel: 'j' }), pontual({ id: 'b', responsavel: 'j', concluidaEm: 1 }), recorrente({ id: 'c', responsavel: 'j', frequencia: 'diaria' }), pontual({ id: 'd' }), pontual({ id: 'e', responsavel: 'excluida' })]);
+  const por = R.abertasPorPessoa(Object.assign(e, { pessoas: [{ id: 'j' }, { id: 'm' }] }));
+  assert.deepEqual(Object.fromEntries(Object.entries(por).map(([p, l]) => [p, l.map((t) => t.id)])), { '': ['d', 'e'], j: ['a', 'c'], m: [] });
+});
+
+test('link da reunião', () => {
+  assert.equal(R.lerLink('meet.google.com/abc-defg-hij'), 'https://meet.google.com/abc-defg-hij');
+  assert.equal(R.lerLink('Checkpoint\nPara participar: https://meet.google.com/abc-defg-hij.\nAté lá'), 'https://meet.google.com/abc-defg-hij');
+  assert.equal(R.lerLink('javascript:alert(1)'), null);
+  assert.equal(R.lerLink('sala 2'), null);
+  assert.equal(R.lerLink(''), null);
+  assert.equal(R.servicoDoLink('https://meet.google.com/abc'), 'Google Meet');
+  assert.equal(R.servicoDoLink('https://teams.microsoft.com/l/x'), 'Microsoft Teams');
+  assert.equal(R.servicoDoLink('https://us02web.zoom.us/j/1'), 'Zoom');
+  assert.equal(R.servicoDoLink('https://www.exemplo.com.br/x'), 'exemplo.com.br');
+});
+
+test('horário mais um tanto não passa da meia-noite', () => {
+  assert.equal(R.horaMais('08:00', 30), '08:30');
+  assert.equal(R.horaMais('23:45', 30), '23:59');
+});

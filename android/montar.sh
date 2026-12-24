@@ -16,7 +16,7 @@ trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/assets/web" "$t/java" "$t/classes" "$t/dex"
 
 # As telas são as mesmas do webapp; o modo sem internet e o manifesto só servem no navegador.
-cp -r ../web/index.html ../web/estilo.css ../web/*.js ../web/fontes ../web/icones "$t/assets/web/"
+cp -r ../web/index.html ../web/estilo.css ../web/*.js ../web/icones "$t/assets/web/"
 rm "$t/assets/web/sw.js"
 cp AndroidManifest.xml "$t/AndroidManifest.xml"
 if [[ -n "$teste" ]]; then

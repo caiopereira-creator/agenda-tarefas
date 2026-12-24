@@ -1,6 +1,6 @@
 # Minhas Tarefas
 
-Agenda de tarefas pontuais e recorrentes, em webapp e APK Android, com as mesmas tarefas nos dois.
+Agenda de tarefas e reuniões, em webapp e APK Android, com tudo igual nos dois.
 
 - Webapp: https://caiopereira-creator.github.io/agenda-tarefas/
 - APK: https://caiopereira-creator.github.io/agenda-tarefas/minhas-tarefas.apk
@@ -18,8 +18,10 @@ Agenda de tarefas pontuais e recorrentes, em webapp e APK Android, com as mesmas
 
 - **Pontual** não concluída passa sozinha para o dia seguinte, no mesmo horário, e conta "Adiada N vezes".
 - **Cobrei** tira a tarefa de onde está e coloca no dia e horário do prazo, para cobrar de novo.
+- **Reunião** tem começo, fim, link ou local, e pode se repetir. Quem entra pelo botão não recebe o aviso seguinte.
+- **Responsável** é escolhido na tarefa. A aba Responsáveis conta as tarefas em aberto de cada pessoa.
 - **Recorrente** não feita fica registrada como não feita e não se acumula no dia seguinte.
-- Tarefa com horário ou com prazo avisa 15 e 5 minutos antes. Importância alta toca como despertador por 1 minuto; as outras só notificam.
+- Reunião e tarefa com horário ou prazo avisam 15 e 5 minutos antes. Importância alta toca como despertador por 1 minuto; as outras só notificam.
 - Se os dois aparelhos mudam a mesma tarefa, fica a mudança mais recente.
 
 ## Atualizar o APK

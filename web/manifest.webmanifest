@@ -1,13 +1,13 @@
 {
   "name": "Minhas Tarefas",
   "short_name": "Tarefas",
-  "description": "Agenda de tarefas pontuais e recorrentes.",
+  "description": "Agenda de tarefas e reuniões.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#2b3036",
-  "theme_color": "#2b3036",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     { "src": "icones/icone.svg", "type": "image/svg+xml", "sizes": "any" },
     { "src": "icones/icone-192.png", "type": "image/png", "sizes": "192x192" },

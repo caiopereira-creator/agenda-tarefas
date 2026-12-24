@@ -4,6 +4,7 @@
  * testes/regras.test.js compara os dois; se mudar aqui, mude lá.
  *
  * Datas são textos "2026-12-24" e horas são textos "09:00", sempre no horário do aparelho.
+ * "estado" é { tarefas, reunioes, pessoas, feitas }: feitas guarda "id|dia" das repetições já resolvidas.
  */
 (function (raiz, criar) {
   if (typeof module === 'object' && module.exports) module.exports = criar();
@@ -68,11 +69,13 @@
     });
   }
 
-  // ---- tarefa recorrente ----
-  const idFeita = (idTarefa, dia) => `${idTarefa}|${dia}`;
+  // ---- o que se repete: tarefa recorrente e reunião ----
+  const idFeita = (id, dia) => `${id}|${dia}`;
+  const repete = (t) => (t.k === 'reuniao' ? !!t.frequencia : t.tipo === 'recorrente');
 
   function ocorre(t, dia) {
-    if (t.tipo !== 'recorrente' || dia < t.data) return false;
+    if (t.k === 'reuniao' && !t.frequencia) return dia === t.data;
+    if (!repete(t) || dia < t.data) return false;
     if (t.frequencia === 'diaria') return true;
     if (t.frequencia === 'semanal') return (t.diasSemana || []).includes(diaDaSemana(dia));
     if (t.frequencia === 'mensal') return Number(dia.slice(8)) === Math.min(t.diaMes, ultimoDiaDoMes(dia));
@@ -89,6 +92,12 @@
   }
 
   // ---- listas ----
+  const minutos = (hora) => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3));
+  function horaMais(hora, soma) { // não passa da meia-noite
+    const m = Math.min(minutos(hora) + soma, 23 * 60 + 59);
+    return `${dois(Math.floor(m / 60))}:${dois(m % 60)}`;
+  }
+
   function comparar(a, b) {
     if (a.hora !== b.hora) {
       if (!a.hora) return 1;
@@ -96,6 +105,50 @@
       return a.hora < b.hora ? -1 : 1;
     }
     return PESO[a.t.importancia] - PESO[b.t.importancia] || (a.t.criadaEm || 0) - (b.t.criadaEm || 0);
+  }
+
+  // Tudo o que aparece num dia: tarefas e reuniões, com horário primeiro.
+  function agendaDoDia(estado, dia, hoje) {
+    const itens = tarefasDoDia(estado, dia, hoje);
+    for (const t of estado.reunioes || []) {
+      if (ocorre(t, dia)) itens.push({ t, dia, hora: t.hora, reuniao: true, feita: false, soPrazo: false, adiada: 0 });
+    }
+    return itens.sort(comparar);
+  }
+
+  // Blocos que se sobrepõem dividem a largura. Recebe [{ topo, altura }] e escreve coluna e colunas em cada um.
+  function encaixar(blocos) {
+    let grupo = [];
+    let fim = -1;
+    const fechar = () => {
+      const livres = [];
+      for (const b of grupo) {
+        let c = livres.findIndex((ate) => ate <= b.topo);
+        if (c < 0) c = livres.push(0) - 1;
+        livres[c] = b.topo + b.altura;
+        b.coluna = c;
+      }
+      grupo.forEach((b) => { b.colunas = livres.length; });
+      grupo = [];
+    };
+    for (const b of [...blocos].sort((x, y) => x.topo - y.topo || y.altura - x.altura)) {
+      if (b.topo >= fim) fechar();
+      grupo.push(b);
+      fim = Math.max(grupo.length === 1 ? -1 : fim, b.topo + b.altura);
+    }
+    fechar();
+    return blocos;
+  }
+
+  // Tarefas em aberto de cada pessoa. A chave '' é das que estão sem responsável (ou com um que foi excluído).
+  function abertasPorPessoa(estado) {
+    const saida = { '': [] };
+    for (const p of estado.pessoas) saida[p.id] = [];
+    for (const t of estado.tarefas) {
+      if (t.tipo === 'pontual' && t.concluidaEm) continue;
+      (saida[t.responsavel] || saida['']).push(t);
+    }
+    return saida;
   }
 
   function tarefasDoDia(estado, dia, hoje) {
@@ -130,7 +183,12 @@
     const inicio = dataDe(de);
     const primeiro = inicio > t.data ? inicio : t.data;
     const ultimo = dataDe(ate + ANTECEDENCIAS[0] * MINUTO);
-    if (t.tipo === 'pontual') {
+    if (t.k === 'reuniao') {
+      for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) {
+        if (!t.frequencia && dia > t.data) break;
+        if (ocorre(t, dia) && !feitas.has(idFeita(t.id, dia))) incluir(dia, t.hora, 'reuniao');
+      }
+    } else if (t.tipo === 'pontual') {
       if (t.concluidaEm) return saida;
       if (t.hora) {
         for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) incluir(dia, t.hora, t.cobrada ? 'cobrar' : 'tarefa');
@@ -148,6 +206,7 @@
   function avisosEntre(estado, de, ate) {
     const todos = [];
     for (const t of estado.tarefas) todos.push(...avisosDaTarefa(t, estado.feitas, de, ate));
+    for (const t of estado.reunioes || []) todos.push(...avisosDaTarefa(t, estado.feitas, de, ate));
     return todos.sort((a, b) => a.instante - b.instante || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
@@ -158,12 +217,38 @@
   function textoAviso(aviso, agora) {
     const falta = Math.round((aviso.evento - agora) / MINUTO);
     const quando = falta > 1 ? `faltam ${falta} minutos` : falta === 1 ? 'falta 1 minuto' : falta === 0 ? 'é agora' : 'já passou do horário';
-    const inicio = aviso.tipo === 'cobrar' ? 'Cobrar de novo às' : aviso.tipo === 'prazo' ? 'Prazo às' : 'Às';
+    const inicio = { cobrar: 'Cobrar de novo às', prazo: 'Prazo às', reuniao: 'Reunião às' }[aviso.tipo] || 'Às';
     return `${inicio} ${aviso.hora}, ${quando}`;
+  }
+
+  // ---- link da reunião ----
+  // Aceita o convite inteiro colado: aproveita o primeiro endereço que achar. Só http e https.
+  function lerLink(texto) {
+    const s = String(texto || '').trim();
+    if (!s) return null;
+    const achado = s.match(/https?:\/\/[^\s<>"']+/i);
+    const candidato = achado ? achado[0].replace(/[).,;]+$/, '') : /^[\w-]+(\.[\w-]+)+([/?#]\S*)?$/.test(s) ? `https://${s}` : null;
+    if (!candidato) return null;
+    try {
+      const u = new URL(candidato);
+      return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function servicoDoLink(link) {
+    const h = new URL(link).hostname.replace(/^www\./, '');
+    if (h === 'meet.google.com') return 'Google Meet';
+    if (/(^|\.)teams\.(microsoft|live)\.com$/.test(h)) return 'Microsoft Teams';
+    if (/(^|\.)zoom\.us$/.test(h)) return 'Zoom';
+    if (/(^|\.)whatsapp\.com$/.test(h)) return 'WhatsApp';
+    if (/(^|\.)webex\.com$/.test(h)) return 'Webex';
+    return h;
   }
 
   return {
     MINUTO, PESO, somarDias, diferencaDias, diaDaSemana, ultimoDiaDoMes, dataDe, horaDe, instante,
-    situacao, cobrar, idFeita, ocorre, ultimasOcorrencias, tarefasDoDia, avisosEntre, proximoAviso, textoAviso,
+    situacao, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia, encaixar,
+    abertasPorPessoa, avisosEntre, proximoAviso, textoAviso, lerLink, servicoDoLink,
   };
 });

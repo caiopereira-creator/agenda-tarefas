@@ -1,6 +1,6 @@
 /* Faz o webapp abrir sem internet e cuida dos botões da notificação. */
-const COPIA = 'minhas-tarefas-1';
-const ARQUIVOS = ['./', 'estilo.css', 'config.js', 'regras.js', 'dados.js', 'app.js', 'fontes/overpass.woff2',
+const COPIA = 'minhas-tarefas-2';
+const ARQUIVOS = ['./', 'estilo.css', 'config.js', 'regras.js', 'dados.js', 'app.js',
   'manifest.webmanifest', 'icones/icone.svg', 'icones/icone-192.png', 'icones/aviso-96.png'];
 
 self.addEventListener('install', (ev) => {
@@ -35,7 +35,10 @@ self.addEventListener('notificationclick', (ev) => {
   const aviso = ev.notification.data;
   ev.waitUntil((async () => {
     const abertas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (ev.action) {
+    if (ev.action === 'entrar') {
+      await self.clients.openWindow(aviso.link);
+      if (abertas.length) abertas[0].postMessage({ acao: 'entrar', aviso });
+    } else if (ev.action) {
       if (abertas.length) abertas[0].postMessage({ acao: ev.action, aviso });
       else await self.clients.openWindow(`./#acao=${ev.action}&aviso=${encodeURIComponent(JSON.stringify(aviso))}`);
     } else if (abertas.length) await abertas[0].focus();

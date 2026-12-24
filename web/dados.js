@@ -1,5 +1,5 @@
 /*
- * Guarda as tarefas no aparelho e mantém tudo igual ao banco.
+ * Guarda tarefas, reuniões e responsáveis no aparelho e mantém tudo igual ao banco.
  * No navegador, isso é feito aqui. No APK, quem guarda e sincroniza é o Android (Ponte.java),
  * para os alarmes funcionarem com o app fechado; aqui só se repassa.
  *
@@ -48,7 +48,7 @@ const Dados = (() => {
   function limparAntigos(e) {
     const limite = Regras.somarDias(Regras.dataDe(Date.now()), -DIAS_GUARDADOS);
     for (const [id, r] of Object.entries(e.registros)) {
-      if (r.sujo || r.dados.k !== 'tarefa') continue;
+      if (r.sujo || r.dados.k === 'feita') continue;
       const fim = r.dados.excluida ? r.em : r.dados.concluidaEm;
       if (fim && Regras.dataDe(fim) < limite) delete e.registros[id];
     }
@@ -129,13 +129,13 @@ const Dados = (() => {
   // ---- o que a tela usa ----
   function listas() {
     if (pronto) return pronto;
-    const tarefas = [];
-    const feitas = new Set();
+    pronto = { tarefas: [], reunioes: [], pessoas: [], feitas: new Set() };
+    const lista = { tarefa: pronto.tarefas, reuniao: pronto.reunioes, pessoa: pronto.pessoas };
     for (const [id, r] of Object.entries(estado.registros)) {
-      if (r.dados.k === 'tarefa' && !r.dados.excluida) tarefas.push(Object.assign({}, r.dados, { id, em: r.em }));
-      else if (r.dados.k === 'feita' && r.dados.feita) feitas.add(id);
+      if (r.dados.k === 'feita') { if (r.dados.feita) pronto.feitas.add(id); }
+      else if (lista[r.dados.k] && !r.dados.excluida) lista[r.dados.k].push(Object.assign({}, r.dados, { id, em: r.em }));
     }
-    pronto = { tarefas, feitas };
+    pronto.pessoas.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     return pronto;
   }
 
@@ -218,6 +218,10 @@ const Dados = (() => {
     get ultimaSync() { return estado.ultimaSync || 0; },
     get situacao() { return nativo ? estado.situacao : situacao; },
     get faltaEnviar() { return Object.values(estado.registros).some((r) => r.sujo); },
+    // Dentro do APK quem abre link e mexe na área de transferência é o Android.
+    abrirLink: (link) => (nativo ? nativo.abrirLink(link) : window.open(link, '_blank', 'noopener')),
+    copiar: async (texto) => (nativo ? nativo.copiar(texto) : navigator.clipboard.writeText(texto)),
+    colar: async () => (nativo ? nativo.colar() : navigator.clipboard.readText()),
     // Só no APK:
     get resumo() { return estado.resumo || ''; },
     get permissoes() { return estado.permissoes || {}; },
