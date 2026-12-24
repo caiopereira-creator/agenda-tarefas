@@ -116,8 +116,10 @@
     return itens.sort(comparar);
   }
 
-  // Blocos que se sobrepõem dividem a largura. Recebe [{ topo, altura }] e escreve coluna e colunas em cada um.
+  // Blocos que se sobrepõem dividem a largura. Recebe [{ topo, altura }] e escreve em cada um coluna, colunas
+  // e largura (quantas colunas ocupa: cresce para a direita enquanto houver lugar).
   function encaixar(blocos) {
+    const bate = (a, b) => a.topo < b.topo + b.altura && b.topo < a.topo + a.altura;
     let grupo = [];
     let fim = -1;
     const fechar = () => {
@@ -128,7 +130,11 @@
         livres[c] = b.topo + b.altura;
         b.coluna = c;
       }
-      grupo.forEach((b) => { b.colunas = livres.length; });
+      for (const b of grupo) {
+        b.colunas = livres.length;
+        b.largura = 1;
+        while (b.coluna + b.largura < b.colunas && !grupo.some((o) => o.coluna === b.coluna + b.largura && bate(o, b))) b.largura++;
+      }
       grupo = [];
     };
     for (const b of [...blocos].sort((x, y) => x.topo - y.topo || y.altura - x.altura)) {

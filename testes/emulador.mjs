@@ -110,7 +110,7 @@ await passo('15 minutos antes: aparece com o celular bloqueado', async () => {
   confere(n.some((x) => x.canal === 'alta_1' && x.titulo.includes('Itaberaba') && x.texto === 'Às 09:00, faltam 15 minutos. Responsável: João Batista'), 'faltou o aviso da importância alta');
   confere(n.some((x) => x.canal === 'aviso_1' && x.titulo.includes('fotos da frota')), 'faltou o aviso da importância média');
   const xml = xmlDaTela(); confere(xml.includes('Itaberaba') && xml.includes('fotos da frota') && xml.includes('Responsável: João Batista'), 'a tela de bloqueio não mostrou as duas tarefas com o responsável');
-  const tocou = await espera(despertador, 8, 'x').catch(() => false); if (!tocou) anota('     ' + sh('dumpsys audio').split('\n').filter((l) => /AudioPlaybackConfiguration|USAGE_ALARM/.test(l)).slice(-12).join('\n     ')); confere(tocou, 'o som de despertador não está tocando');
+  const tocou = await espera(despertador, 8, 'x').catch(() => false); if (!tocou) { fs.writeFileSync(`${SAIDA}/som-audio.txt`, sh('dumpsys audio')); fs.writeFileSync(`${SAIDA}/som-notificacoes.txt`, sh('dumpsys notification --noredact')); fs.writeFileSync(`${SAIDA}/som-registro.txt`, adb('logcat', '-d', '-v', 'time').split('\n').slice(-6000).join('\n')); } confere(tocou, 'o som de despertador não está tocando');
 });
 await passo('depois de 1 minuto o despertador para e a tarefa fica no bloqueio', async () => {
   await dorme(50); await espera(() => notificacoes().some((x) => x.canal === 'quieto_1' && x.titulo.includes('Itaberaba')), 40, 'passar para o canal sem som');
@@ -166,12 +166,12 @@ await passo('tarefa anotada no computador ganha alarme depois da sincronização
   sh('input keyevent KEYCODE_HOME'); await dorme(1); anota(`     ${tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`), 'sem jobscheduler')}`); await espera(() => tarefa('Veio do computador'), 30, 'chegar no celular com o app fechado');
 });
 await passo('celular reiniciou e ninguém desbloqueou: o alarme toca mesmo assim', async () => {
-  await relogio('2026-12-25 07:40:00'); adb('reboot'); await dorme(15); adb('wait-for-device'); await espera(() => sh('getprop sys.boot_completed') === '1', 240, 'ligar'); await dorme(12); adb('root'); await dorme(3); adb('wait-for-device'); sh('settings put global auto_time 0'); sh('settings put global auto_time_zone 0'); tenta(() => sh('cmd alarm set-timezone America/Bahia'));
+  await relogio('2026-12-25 07:40:00'); adb('reboot'); await dorme(15); adb('wait-for-device'); await espera(() => sh('getprop sys.boot_completed') === '1', 240, 'ligar'); await dorme(12); await espera(() => { adb('root'); return true; }, 60, 'adb root'); await dorme(3); adb('wait-for-device'); await espera(() => sh('id').includes('uid=0'), 30, 'adb como root'); sh('settings put global auto_time 0'); sh('settings put global auto_time_zone 0'); tenta(() => sh('cmd alarm set-timezone America/Bahia'));
   const aberto = tenta(() => sh('dumpsys user'), '').match(/RUNNING_\w+/); await relogio('2026-12-25 07:44:50'); await espera(() => notificacoes().some((x) => x.titulo.includes('Veio do computador')), 40, 'avisar'); await alarmeNaTela(); await dorme(2); foto('depois-de-reiniciar'); confere(despertador(), 'o som de despertador não está tocando'); return `usuário ${aberto && aberto[0]}`;
 });
 if (APK_REAL) {
   await passo('APK de verdade conversa com o banco de verdade', async () => {
-    tenta(() => sh('input keyevent KEYCODE_WAKEUP')); await dorme(1); tenta(() => sh('locksettings clear --old 1234')); await desbloquear(); adb('uninstall', PACOTE); adb('install', APK_REAL); sh(`date ${new Date().toLocaleString('sv-SE', { timeZone: 'America/Bahia' }).replace(/(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)/, '$2$3$4$5$1.$6')}`);
+    await bloquear(); await desbloquear(); await dorme(2); tenta(() => sh('locksettings clear --old 1234')); await bloquear(); await desbloquear(); adb('uninstall', PACOTE); adb('install', APK_REAL); sh(`date ${new Date().toLocaleString('sv-SE', { timeZone: 'America/Bahia' }).replace(/(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)/, '$2$3$4$5$1.$6')}`);
     // Uma senha errada de propósito: só o banco de verdade sabe responder que ela não confere.
     sh(`am start -W -n ${PACOTE}/.PrincipalActivity`); await dorme(12); foto('apk-de-verdade'); sh('input keyevent KEYCODE_TAB'); sh('input text teste-emulador'); sh('input keyevent KEYCODE_TAB'); sh('input text senha-errada'); await dorme(1); sh('input keyevent KEYCODE_ENTER'); await dorme(8); foto('resposta-do-banco');
     await espera(() => /não conferem/.test(xmlDaTela()), 30, 'o banco responder que a senha não confere');

@@ -24,8 +24,11 @@ Agenda de tarefas e reuniões, em webapp e APK Android, com tudo igual nos dois.
 - Reunião e tarefa com horário ou prazo avisam 15 e 5 minutos antes. Importância alta toca como despertador por 1 minuto; as outras só notificam.
 - Se os dois aparelhos mudam a mesma tarefa, fica a mudança mais recente.
 
-## Atualizar o APK
+## Atualizar
 
-1. Aumente o número em `android/versao.txt`.
-2. A automação do GitHub monta `minhas-tarefas-sem-assinatura.apk`.
-3. Assine com a chave do app e coloque em `web/minhas-tarefas.apk`. A chave está no cofre (Vault) do projeto Supabase, com o nome `tarefas_apk_chave`. Sem ela, o celular só aceita a versão nova depois de desinstalar a antiga.
+- **Webapp:** cada mudança na branch `main` publica sozinha, e as páginas abertas se atualizam.
+- **APK:**
+  1. Aumente o número em `android/versao.txt`.
+  2. A automação monta `minhas-tarefas-sem-assinatura.apk` e deixa na branch `resultado`.
+  3. Assine com a chave do app (`tarefas.p12`, guardada com o dono do repositório, nunca aqui) e coloque em `web/minhas-tarefas.apk`. Com outra chave, o celular só aceita a versão nova depois de desinstalar a antiga.
+- **Testar num Android emulado:** em Actions, "Montar e publicar", botão "Run workflow". As fotos também vão para a branch `resultado`.

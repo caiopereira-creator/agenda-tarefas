@@ -269,25 +269,29 @@
     if (!soltasAbertas) sobra.forEach((f) => { f.hidden = true; });
   }
 
-  // Põe cada item na altura do seu horário. "px" é a altura de uma hora.
-  function blocosDe(itens, px, alturaMinima) {
-    const blocos = itens.filter((i) => i.hora).map((item) => {
-      const dura = item.reuniao ? R.minutos(item.t.fim) - R.minutos(item.hora) : 0;
-      return { item, topo: (R.minutos(item.hora) / 60) * px, altura: Math.max(alturaMinima(item), (dura / 60) * px - 2) };
+  // Põe cada item na altura do seu horário. "px" é a altura de uma hora. O bloco tem a altura ideal quando cabe
+  // antes do próximo item; senão encolhe até a mínima, para os dois não precisarem dividir a largura.
+  function blocosDe(itens, px, ideal, minima) {
+    const comHorario = itens.filter((i) => i.hora);
+    const blocos = comHorario.map((item) => {
+      const inicio = R.minutos(item.hora);
+      const espaco = Math.min(...comHorario.map((i) => R.minutos(i.hora) - inicio).filter((m) => m > 0)) * (px / 60) - 2;
+      const dura = item.reuniao ? (R.minutos(item.t.fim) - inicio) * (px / 60) - 2 : 0;
+      return { item, topo: inicio * (px / 60), altura: Math.max(dura, minima, Math.min(ideal(item), espaco)) };
     });
     return R.encaixar(blocos);
   }
-  const lugar = (b) => `top:${b.topo}px;height:${b.altura}px;left:${(b.coluna / b.colunas) * 100}%;width:calc(${100 / b.colunas}% - ${b.colunas > 1 ? 3 : 0}px)`;
+  const lugar = (b) => `top:${b.topo}px;height:${b.altura}px;left:${(b.coluna / b.colunas) * 100}%;width:calc(${(b.largura / b.colunas) * 100}% - ${b.coluna + b.largura < b.colunas ? 3 : 0}px)`;
   function bloco(b, apertado) {
     const { item } = b;
     const { t } = item;
-    const estreito = b.colunas > 1;
-    const avisa = item.reuniao && !apertado && b.altura >= 84 && !acabou(item) ? el('span', { class: 'marcas avisa' }, `Avisa ${antes(t.hora, 15)} e ${antes(t.hora, 5)}`) : null;
-    return el('div', { class: `bloco ${item.reuniao ? 'reuniao' : t.importancia}${item.feita ? ' feita' : ''}${acabou(item) ? ' passou' : ''}${b.altura >= 56 ? ' alto' : ''}`, style: lugar(b) },
+    const estreito = b.largura < b.colunas;
+    const avisa = item.reuniao && !apertado && !estreito && b.altura >= 84 && !acabou(item) ? el('span', { class: 'marcas avisa' }, `Avisa ${antes(t.hora, 15)} e ${antes(t.hora, 5)}`) : null;
+    return el('div', { class: `bloco ${item.reuniao ? 'reuniao' : t.importancia}${item.feita ? ' feita' : ''}${acabou(item) ? ' passou' : ''}${b.altura >= 56 ? ' alto' : b.altura < 36 ? ' baixo' : ''}`, style: lugar(b) },
       item.reuniao ? null : caixinha(item),
       el('button', { class: 'corpo', 'data-foco': `c|${t.id}|${item.dia}`, title: t.titulo, onclick: () => abrirFicha(t, item.dia) },
         el('span', { class: 'titulo' }, t.titulo), detalhes(item, { hora: true, apertado }), avisa),
-      item.reuniao ? botaoEntrar(t, item.dia, estreito || apertado) : podeCobrar(item) && !estreito && !apertado ? botaoCobrei(t) : null);
+      item.reuniao ? !(estreito && apertado) && botaoEntrar(t, item.dia, estreito || apertado) : podeCobrar(item) && !estreito && !apertado && botaoCobrei(t));
   }
   function linhasDeHora(px, de, ate, passo) {
     const saida = [];
@@ -305,18 +309,17 @@
     return (Math.min(8, ...horas) - 0.4) * px;
   }
 
-  // Com nome e prazo na linha de baixo, a tarefa precisa de uma linha a mais.
-  const alturaDoBloco = (item) => (podeCobrar(item) && nomeDe(item.t) && item.t.prazoData ? 64 : 48);
+  // Com nome e prazo na linha de baixo, a tarefa pede uma linha a mais.
+  const alturaIdeal = (item) => (podeCobrar(item) && nomeDe(item.t) && item.t.prazoData ? 64 : 46);
 
   function agendaDoDia() {
-    const PX = 92;
+    const PX = 96; // meia hora dá 48, o bastante para um bloco com botão
     const itens = itensDo(dia);
     return [
       semHorario(itens.filter((i) => !i.hora)),
       el('div', { class: 'rolagem', 'data-abre': abrirEm(PX, [dia], itens), 'data-chave': `dia|${dia}` },
-        el('div', { class: 'horas', style: `height:${24 * PX}px` }, linhasDeHora(PX, 0, 24, 1),
-          el('div', { class: 'faixa' }, blocosDe(itens, PX, alturaDoBloco).map((b) => bloco(b))),
-          dia === hoje ? linhaDeAgora(PX) : null)),
+        el('div', { class: 'horas', style: `height:${24 * PX}px` }, linhasDeHora(PX, 0, 24, 1), dia === hoje ? linhaDeAgora(PX) : null,
+          el('div', { class: 'trilho' }, blocosDe(itens, PX, alturaIdeal, 46).map((b) => bloco(b))))),
     ];
   }
 
@@ -338,9 +341,9 @@
           el('div', { class: 'mini-horas', style: `top:${alto + 6}px` }, linhasDeHora(PX, de, ate, 2)),
           el('div', { class: 'mini-colunas' }, semana.map((d, n) => el('div', { class: d === dia ? 'aberta' : null, onclick: () => irPara(d) },
             soltas[n].map((i, m) => el('i', { class: i.t.importancia, style: `top:${m * 9}px;height:7px;left:2px;right:2px`, title: i.t.titulo })),
-            blocosDe(porDia[n], PX, () => 7).map((b) => el('i', {
+            blocosDe(porDia[n], PX, () => 7, 7).map((b) => el('i', {
               class: `${b.item.reuniao ? 'reuniao' : b.item.t.importancia}${b.item.feita ? ' feita' : ''}`, title: b.item.t.titulo,
-              style: `top:${alto + 6 + b.topo - de * PX}px;height:${b.altura}px;left:calc(${(b.coluna / b.colunas) * 100}% + 2px);width:calc(${100 / b.colunas}% - 4px)`,
+              style: `top:${alto + 6 + b.topo - de * PX}px;height:${b.altura}px;left:calc(${(b.coluna / b.colunas) * 100}% + 2px);width:calc(${(b.largura / b.colunas) * 100}% - 4px)`,
             })))))),
         el('div', { class: 'legenda' }, [['reuniao', 'Reunião'], ['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']].map(([c, texto]) => el('span', null, el('i', { class: c }), texto)))),
       el('section', { class: 'do-dia' },
@@ -366,8 +369,8 @@
           soltas.length > cabem ? el('button', { class: 'ver-mais', 'data-foco': `v|${d}`, onclick: abrir }, `Mais ${soltas.length - cabem}`) : null);
       })),
       el('div', { class: 'horas', style: `height:${24 * PX}px` }, linhasDeHora(PX, 0, 24, 1),
-        el('div', { class: 'colunas' }, el('span'), semana.map((d, n) => el('div', { class: 'faixa' },
-          blocosDe(porDia[n], PX, () => 40).map((b) => bloco(b, true)), d === hoje ? linhaDeAgora(PX) : null)))));
+        el('div', { class: 'colunas' }, el('span'), semana.map((d, n) => el('div', { class: 'faixa' }, d === hoje ? linhaDeAgora(PX) : null,
+          el('div', { class: 'trilho' }, blocosDe(porDia[n], PX, () => 40, 27).map((b) => bloco(b, true))))))));
   }
 
   // ---- tarefas, recorrentes e responsáveis ----
@@ -503,8 +506,8 @@
     encolherSoltas();
 
     $$('[data-chave]').forEach((n) => {
-      const antes = irParaAgora ? null : alturas[n.dataset.chave];
-      n.scrollTop = antes == null ? Number(n.dataset.abre || 0) : antes;
+      const altura = irParaAgora ? null : alturas[n.dataset.chave];
+      n.scrollTop = altura == null ? Number(n.dataset.abre || 0) : altura;
     });
     irParaAgora = false;
     if (foco) {
@@ -1049,7 +1052,13 @@
   }, 10000);
 
   if (!Dados.nativo && 'serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js');
+    // Versão nova do app: recarrega sozinho, menos no meio de uma anotação. A página pode ficar aberta o dia todo.
+    let jaTinha = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (jaTinha && !$('dialog[open]')) location.reload();
+      jaTinha = true;
+    });
+    navigator.serviceWorker.register('sw.js').then((r) => setInterval(() => r.update().catch(() => {}), 3600000));
     navigator.serviceWorker.addEventListener('message', (ev) => acaoDaNotificacao(ev.data.acao, ev.data.aviso));
     const m = location.hash.match(/^#acao=(concluir|adiar)&aviso=(.+)$/); // notificação clicada com a página fechada
     if (m) {

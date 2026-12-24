@@ -163,7 +163,7 @@ final class Sincronizador {
             String id = ids.next();
             JSONObject r = registros.getJSONObject(id);
             JSONObject dados = r.getJSONObject("dados");
-            if (r.optBoolean("sujo") || !"tarefa".equals(dados.optString("k"))) continue;
+            if (r.optBoolean("sujo") || "feita".equals(dados.optString("k"))) continue;
             long fim = dados.optBoolean("excluida") ? r.getLong("em") : dados.isNull("concluidaEm") ? 0 : dados.optLong("concluidaEm");
             if (fim > 0 && Planejador.dataDe(fim, zona).isBefore(limite)) tirar.add(id);
         }

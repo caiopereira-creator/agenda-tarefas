@@ -188,13 +188,14 @@ i.baixa { background: var(--baixa); }
 .linha-hora { position: absolute; left: 0; right: 0; height: 0; display: flex; align-items: center; }
 .linha-hora span { width: 48px; margin-right: 8px; color: var(--fraca); font-size: 12px; line-height: 16px; text-align: right; }
 .linha-hora::after { content: ''; flex: 1; height: 1px; background: var(--linha); }
-.horas > .faixa { position: absolute; top: 0; bottom: 0; left: 60px; right: 12px; }
+.trilho { position: absolute; top: 0; bottom: 0; left: 60px; right: 12px; }
 .agora { position: absolute; left: 14px; right: 0; height: 0; display: flex; align-items: center; pointer-events: none; }
 .agora span { padding: 1px 5px; border-radius: 6px; background: var(--acao); color: #fff; font-size: 12px; line-height: 16px; font-weight: 700; }
 .agora::after { content: ''; flex: 1; height: 2px; background: var(--acao); }
 
 .bloco { position: absolute; display: flex; border-radius: 10px; overflow: hidden; }
-.bloco .corpo { flex: 1; min-width: 0; padding: 4px 0; display: flex; flex-direction: column; justify-content: center; }
+.bloco .corpo { flex: 1; min-width: 0; padding: 4px 0; display: flex; flex-direction: column; align-items: stretch; justify-content: center; }
+.bloco.baixo .marcas { display: none; }
 .bloco .titulo, .bloco .marcas { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .titulo { font-weight: 600; }
 .marcas { color: var(--apoio); font-size: 13px; line-height: 17px; }
@@ -213,6 +214,7 @@ i.baixa { background: var(--baixa); }
 .bloco .entrar { align-self: stretch; padding: 0 16px; background: var(--entrar); color: var(--no-entrar); }
 .bloco .entrar .i:last-child { margin: 0; }
 .bloco.alto:not(.reuniao) .marcas { max-height: 34px; white-space: normal; }
+.bloco.alto.reuniao .titulo { max-height: 38px; white-space: normal; }
 
 /* ---- agenda, semana no celular ---- */
 .mini { padding: 0 12px 10px 4px; }
@@ -241,7 +243,7 @@ i.baixa { background: var(--baixa); }
 .lista { border: 1px solid var(--linha); border-radius: 14px; background: var(--papel); overflow: hidden; }
 .linha { display: flex; align-items: center; min-height: 58px; border-top: 1px solid var(--linha); }
 .linha:first-child { border-top: 0; }
-.linha .corpo { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; padding: 9px 8px 9px 0; }
+.linha .corpo { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; align-items: stretch; justify-content: center; padding: 9px 8px 9px 0; }
 .linha .titulo { overflow-wrap: anywhere; }
 .linha .marcas { margin-top: 2px; }
 .linha .hora { flex: none; width: 42px; margin-left: 12px; font-size: 14px; font-weight: 700; }
@@ -252,9 +254,9 @@ i.baixa { background: var(--baixa); }
 .nada { padding: 6px 0; color: var(--apoio); }
 .vazio { padding: 40px 24px; text-align: center; color: var(--apoio); }
 .vazio strong { display: block; margin-bottom: 4px; color: var(--tinta); font-size: 17px; line-height: 24px; }
-.paginas { padding: 4px 16px 90px; }
+.paginas { padding: 14px 16px 90px; }
 .grupo h2 { margin: 14px 0 8px; font-size: 17px; line-height: 24px; font-weight: 700; }
-.grupo:first-child h2 { margin-top: 4px; }
+.grupo:first-child h2 { margin-top: 0; }
 
 .recorrente { flex-wrap: wrap; }
 .recorrente .corpo { min-height: 58px; }
@@ -378,8 +380,8 @@ dialog h2 { font-size: 20px; line-height: 26px; font-weight: 700; outline: 0; }
   .tira { max-width: 760px; }
   .sem-horario { width: calc(100% - 40px); max-width: 740px; margin: 0 20px; }
   .estado { margin: 0 20px 10px; border: 1px solid var(--media-borda); border-radius: 12px; }
-  .horas > .faixa { max-width: 700px; }
-  .paginas { padding: 4px 20px 40px; }
+  .trilho { max-width: 700px; }
+  .paginas { padding: 14px 20px 40px; }
   .paginas > * { max-width: 760px; }
 
   .quadro { margin: 0 20px 20px; border: 1px solid var(--linha); border-radius: 14px; overflow: auto; }
@@ -402,12 +404,14 @@ dialog h2 { font-size: 20px; line-height: 26px; font-weight: 700; outline: 0; }
   .quadro .linha-hora::after { background: var(--recuo-forte); }
   .quadro .horas > .colunas { position: absolute; top: -10px; bottom: -20px; left: 0; right: 0; }
   .quadro .faixa { position: relative; border-left: 1px solid var(--linha); }
-  .quadro .bloco { margin: 10px 0 0 4px; max-width: calc(100% - 8px); border-radius: 8px; }
+  .quadro .trilho { top: 10px; left: 4px; right: 4px; }
+  .quadro .bloco { border-radius: 8px; }
   .quadro .bloco .titulo { font-size: 13px; line-height: 16px; }
   .quadro .bloco .marcas { font-size: 12px; line-height: 15px; }
   .quadro .bloco.alto .titulo { max-height: 32px; white-space: normal; }
   .quadro .bloco.reuniao .corpo { padding: 3px 4px 3px 8px; justify-content: flex-start; }
-  .quadro .bloco .caixinha { width: 28px; height: 38px; }
+  .quadro .bloco.reuniao.baixo .corpo { justify-content: center; }
+  .quadro .bloco .caixinha { width: 28px; height: 100%; }
   .quadro .bloco .caixinha span { width: 16px; height: 16px; border-radius: 5px; }
   .quadro .bloco .caixinha .i { width: 10px; height: 10px; }
   .quadro .futura span { width: 9px !important; height: 9px !important; }

@@ -6,14 +6,17 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
+import android.util.Log;
 
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
@@ -36,11 +39,7 @@ final class Notificador {
 
         NotificationChannel alta = new NotificationChannel(ALTA, "Importância alta", NotificationManager.IMPORTANCE_HIGH);
         alta.setDescription("Toca como despertador");
-        // O som de alarme escolhido no celular; sem nenhum escolhido, o que vem no app, para nunca ficar mudo.
-        Uri som = RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_ALARM) != null
-                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                : Uri.parse("android.resource://" + c.getPackageName() + "/" + R.raw.alarme);
-        alta.setSound(som, new AudioAttributes.Builder()
+        alta.setSound(somDeAlarme(c), new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
         alta.enableVibration(true);
@@ -60,6 +59,17 @@ final class Notificador {
         List<NotificationChannel> todos = Arrays.asList(alta, aviso, quieto, resumo);
         for (NotificationChannel canal : todos) canal.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannels(todos);
+    }
+
+    /** O som de alarme escolhido no celular. Sem nenhum, ou se ele não abrir, o que vem no app: alarme mudo é pior. */
+    private static Uri somDeAlarme(Context c) {
+        Uri doCelular = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        try (AssetFileDescriptor arquivo = c.getContentResolver().openAssetFileDescriptor(doCelular, "r")) {
+            if (arquivo != null) return doCelular;
+        } catch (IOException | RuntimeException erro) {
+            Log.w("Tarefas", "Celular sem som de alarme; uso o do app", erro);
+        }
+        return Uri.parse("android.resource://" + c.getPackageName() + "/" + R.raw.alarme);
     }
 
     static void avisar(Context c, Aviso a, String responsavel, long agora) {

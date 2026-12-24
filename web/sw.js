@@ -1,33 +1,23 @@
 /* Faz o webapp abrir sem internet e cuida dos botões da notificação. */
-const COPIA = 'minhas-tarefas-2';
+const COPIA = 'minhas-tarefas-VERSAO'; // a automação põe aqui o número de cada publicação
 const ARQUIVOS = ['./', 'estilo.css', 'config.js', 'regras.js', 'dados.js', 'app.js',
   'manifest.webmanifest', 'icones/icone.svg', 'icones/icone-192.png', 'icones/aviso-96.png'];
 
+// Cada versão guarda a sua cópia inteira, para nunca misturar arquivo novo com antigo.
 self.addEventListener('install', (ev) => {
-  ev.waitUntil(caches.open(COPIA).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
+  ev.waitUntil(caches.open(COPIA)
+    .then((c) => c.addAll(ARQUIVOS.map((a) => new Request(a, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (ev) => {
   ev.waitUntil(caches.keys()
     .then((nomes) => Promise.all(nomes.filter((n) => n !== COPIA).map((n) => caches.delete(n))))
     .then(() => self.clients.claim()));
 });
-
-// Com internet, sempre a versão nova; sem internet (ou demorando), a cópia guardada.
 self.addEventListener('fetch', (ev) => {
   const { request } = ev;
-  const endereco = new URL(request.url);
-  if (request.method !== 'GET' || endereco.origin !== location.origin || endereco.pathname.endsWith('.apk')) return;
-  ev.respondWith((async () => {
-    const copia = await caches.open(COPIA);
-    const guardada = await copia.match(request, { ignoreSearch: true });
-    const daRede = fetch(request).then((r) => {
-      if (r.ok) copia.put(request, r.clone());
-      return r;
-    });
-    if (!guardada) return daRede;
-    const demora = new Promise((ok) => setTimeout(() => ok(guardada), 3000));
-    return Promise.race([daRede.catch(() => guardada), demora]);
-  })());
+  if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
+  ev.respondWith(caches.match(request, { cacheName: COPIA, ignoreSearch: true }).then((guardado) => guardado || fetch(request)));
 });
 
 self.addEventListener('notificationclick', (ev) => {

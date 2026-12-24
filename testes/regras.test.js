@@ -139,7 +139,10 @@ test('reunião que se repete: avisa em cada dia e para no dia em que já entrou'
 test('blocos sobrepostos dividem a largura', () => {
   const b = [{ topo: 0, altura: 60 }, { topo: 30, altura: 60 }, { topo: 70, altura: 30 }, { topo: 200, altura: 50 }];
   R.encaixar(b);
-  assert.deepEqual(b.map((x) => [x.coluna, x.colunas]), [[0, 2], [1, 2], [0, 2], [0, 1]]);
+  assert.deepEqual(b.map((x) => [x.coluna, x.colunas, x.largura]), [[0, 2, 1], [1, 2, 1], [0, 2, 1], [0, 1, 1]]);
+  const c = [{ topo: 0, altura: 100 }, { topo: 0, altura: 40 }, { topo: 20, altura: 100 }, { topo: 110, altura: 30 }];
+  R.encaixar(c); // o último só divide com o terceiro: ocupa as duas primeiras colunas
+  assert.deepEqual(c.map((x) => [x.coluna, x.colunas, x.largura]), [[0, 3, 1], [1, 3, 1], [2, 3, 1], [0, 3, 2]]);
 });
 
 test('tarefas em aberto por responsável', () => {
