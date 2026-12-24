@@ -1,0 +1,144 @@
+name: Montar e publicar
+
+# A cada mudança: confere as regras, monta o APK, usa ele num Android emulado e publica o webapp.
+# Para atualizar tudo pelo site do GitHub, envie um fonte.zip com o projeto: o primeiro passo abre e grava os arquivos.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: montar
+  cancel-in-progress: true
+
+jobs:
+  fonte:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      versao: ${{ steps.abrir.outputs.versao }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: abrir
+        name: Abrir o fonte.zip, se houver
+        run: |
+          if [ -f fonte.zip ]; then
+            mv fonte.zip /tmp/
+            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github -exec rm -rf {} +
+            unzip -q /tmp/fonte.zip
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -qm "Atualiza o projeto"
+            git push -q
+          fi
+          echo "versao=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Conferir as regras
+        run: node --test testes/*.test.js
+
+  site:
+    needs: fonte
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publicar.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.fonte.outputs.versao }}
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: publicar
+        uses: actions/deploy-pages@v5
+
+  apk:
+    needs: fonte
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.fonte.outputs.versao }}
+      - name: Conferir se o webapp e o APK avisam nos mesmos instantes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libandroid-json-java > /dev/null
+          testes/comparar.sh
+      - name: Montar o APK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
+          mkdir -p saida
+          android/montar.sh saida/minhas-tarefas-sem-assinatura.apk "$(cat android/versao.txt)"
+          # As duas de teste levam uma assinatura descartável, só para o emulador aceitar instalar.
+          export CHAVE=/tmp/teste.p12 SENHA_CHAVE=descartavel
+          keytool -genkeypair -keystore $CHAVE -storetype PKCS12 -storepass $SENHA_CHAVE -alias tarefas -keyalg RSA -keysize 2048 -validity 30 -dname CN=teste
+          android/montar.sh saida/teste.apk 1 http://10.0.2.2:8787
+          android/montar.sh saida/teste-banco-de-verdade.apk 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: saida
+
+  emulador:
+    needs: [fonte, apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 34, 36]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.fonte.outputs.versao }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk
+          path: saida
+      - name: Ligar a aceleração do emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            node testes/banco-falso.mjs & node testes/emulador.mjs saida/teste.apk fotos/android-api-${{ matrix.api }} saida/teste-banco-de-verdade.apk
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: emulador-${{ matrix.api }}
+          path: fotos
+
+  resultado:
+    needs: [apk, emulador]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: r
+      - run: |
+          git checkout -q --orphan resultado
+          git rm -rfq .
+          mv r /tmp/r && rm -rf ./* && mv /tmp/r/* .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "Resultado dos testes ${{ github.run_id }}" && git push -qf origin resultado
