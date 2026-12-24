@@ -66,12 +66,16 @@
   function feriado(data) { // o nome do feriado, ou null
     return FERIADOS[data.slice(5)] || (data === somarDias(pascoa(Number(data.slice(0, 4))), -2) ? 'Sexta-feira Santa' : null);
   }
-  // Feriado não conta para o que é da Sirtec. O que é pessoal continua valendo: um remédio não folga.
-  const pula = (t, dia) => t.categoria !== 'pessoal' && !!feriado(dia);
-  function diaValido(t, dia) { // o próprio dia ou, se for feriado, o primeiro depois dele que não é
+  // Sábado, domingo e feriado não contam para o que é da Sirtec. O que é pessoal continua valendo: um remédio não folga.
+  const diaUtil = (dia) => diaDaSemana(dia) % 6 !== 0 && !feriado(dia);
+  const ehFeriado = (t, dia) => t.categoria !== 'pessoal' && !!feriado(dia);
+  const pula = (t, dia) => t.categoria !== 'pessoal' && !diaUtil(dia);
+  function proximoValido(t, dia) { // o próprio dia ou o primeiro depois dele que conta
     while (pula(t, dia)) dia = somarDias(dia, 1);
     return dia;
   }
+  // O dia que a pessoa escolheu: vale até no fim de semana. Só o feriado passa para o próximo dia que conta.
+  const diaValido = (t, dia) => (ehFeriado(t, dia) ? proximoValido(t, dia) : dia);
   function diasValidos(t, de, ate) { // quantos dias depois de "de" e até "ate" contam
     let n = 0;
     for (let dia = de; dia < ate;) { dia = somarDias(dia, 1); if (!pula(t, dia)) n++; }
@@ -83,9 +87,9 @@
   function situacao(t, hoje) {
     const marcada = diaValido(t, t.data);
     const feitaEm = t.concluidaEm ? dataDe(t.concluidaEm) : null;
-    const agora = feitaEm || diaValido(t, hoje);
+    const agora = feitaEm || (hoje > marcada ? proximoValido(t, hoje) : marcada);
     const passou = agora > marcada;
-    return { data: feitaEm || (passou ? agora : marcada), adiada: (t.adiada || 0) + (passou ? diasValidos(t, marcada, agora) : 0), concluida: !!feitaEm };
+    return { data: agora, adiada: (t.adiada || 0) + (passou ? diasValidos(t, marcada, agora) : 0), concluida: !!feitaEm };
   }
 
   // Desde que dia a tarefa está devendo: passou do prazo ou, sem prazo, do dia e horário dela. Null se está em dia.
@@ -123,14 +127,14 @@
     if (t.k === 'reuniao' && !t.frequencia) return dia === t.data;
     if (!repete(t) || dia < t.data) return false;
     if (t.frequencia === 'mensal') return ocorreNoMes(t, dia, dia) || ocorreNoMes(t, dia, somarDias(`${dia.slice(0, 7)}-01`, -1));
-    if (pula(t, dia)) return false;
-    return t.frequencia === 'diaria' || (t.frequencia === 'semanal' && (t.diasSemana || []).includes(diaDaSemana(dia)));
+    if (t.frequencia === 'diaria') return !pula(t, dia);
+    return t.frequencia === 'semanal' && (t.diasSemana || []).includes(diaDaSemana(dia)) && !ehFeriado(t, dia); // sábado marcado na lista vale
   }
-  // Todo mês: se cair em feriado, a tarefa passa para o dia seguinte, para não se perder até o outro mês. A reunião não acontece.
+  // Todo mês: se cair em dia que não conta, a tarefa passa para o próximo, para não se perder até o outro mês. A reunião não acontece.
   function ocorreNoMes(t, dia, mes) {
     const marcado = `${mes.slice(0, 7)}-${dois(Math.min(t.diaMes, ultimoDiaDoMes(mes)))}`;
     if (marcado < t.data || (t.k === 'reuniao' && pula(t, marcado))) return false;
-    return dia === diaValido(t, marcado);
+    return dia === proximoValido(t, marcado);
   }
 
   function ultimasOcorrencias(t, feitas, hoje, quantas) {
@@ -197,8 +201,8 @@
   // Tarefa sem horário: a primeira manhã, do dia dela em diante, que ainda não tinha passado quando ela foi anotada.
   function manhaDaTarefa(t) {
     const anotada = dataDe(t.em || 0);
-    const dia = diaValido(t, anotada > t.data ? anotada : t.data);
-    return instante(dia, MANHA) > (t.em || 0) ? dia : diaValido(t, somarDias(dia, 1));
+    const dia = anotada > t.data ? proximoValido(t, anotada) : diaValido(t, t.data);
+    return instante(dia, MANHA) > (t.em || 0) ? dia : proximoValido(t, somarDias(dia, 1));
   }
 
   // Devolve os avisos com instante depois de "de" e até "ate".
@@ -226,7 +230,10 @@
     } else if (t.tipo === 'pontual') {
       if (t.concluidaEm) return saida;
       if (t.hora) {
-        for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) if (!pula(t, dia)) incluir(dia, t.hora, t.cobrada ? 'cobrar' : 'tarefa');
+        const marcada = diaValido(t, t.data);
+        for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) {
+          if (dia === marcada || (dia > marcada && !pula(t, dia))) incluir(dia, t.hora, t.cobrada ? 'cobrar' : 'tarefa');
+        }
       }
       const mesmoHorario = t.hora === t.prazoHora && t.prazoData >= t.data;
       if (t.prazoData && t.prazoHora && !mesmoHorario) incluir(diaValido(t, t.prazoData), t.prazoHora, 'prazo');

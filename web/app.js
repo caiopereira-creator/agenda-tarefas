@@ -445,6 +445,9 @@
     $('#ficha-excluir').textContent = reuniao ? 'Excluir reunião' : 'Excluir tarefa';
     $('#f-link-ajuda').textContent = link ? `${R.servicoDoLink(link)}. O botão Entrar abre direto.` : 'Sem link? Deixe vazio e escreva o local.';
 
+    const marcados = $$('#ficha [name=dia]:checked').map((c) => c.getAttribute('aria-label').toLowerCase());
+    $('#f-dias-marcados').textContent = marcados.length ? `Repete ${juntar(marcados)}.` : 'Nenhum dia marcado.';
+
     const pontual = !reuniao && frequencia === 'nao';
     const t = { categoria: $('#f-categoria').value };
     $('#ficha-avisos').textContent = [pontual && caiEmFeriado(t, $('#f-data').value, 'A tarefa'), pontual && caiEmFeriado(t, $('#f-prazo-data').value, 'O prazo'), quandoToca(link)].filter(Boolean).join(' ');

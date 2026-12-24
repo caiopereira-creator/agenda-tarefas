@@ -176,7 +176,7 @@ strong.venceu { color: var(--perigo); }
 .recorrentes .linha { padding: 4px 0; }
 .historico { grid-column: 2 / -1; display: flex; padding-bottom: 8px; }
 .historico li { width: 36px; text-align: center; color: var(--apoio); font-size: 12px; line-height: 16px; }
-.historico b { width: 22px; height: 22px; margin: 0 auto 2px; display: grid; place-items: center; border-radius: 22px; border: 2px solid var(--contorno); }
+.historico b { width: 22px; height: 22px; margin: 0 auto 2px; display: grid; place-items: center; border-radius: 22px; border: 2px solid var(--apoio); }
 .historico .i { width: 12px; height: 12px; stroke-width: 4; }
 .historico .sim b { border-color: #16a34a; background: #16a34a; color: #fff; }
 .historico .nao b { border-color: #fca5a5; background: #fef2f2; color: #dc2626; }
@@ -252,8 +252,10 @@ dialog h2:focus-visible { outline: 0; }
 .extra { padding: 12px 14px 14px; background: var(--recuo); }
 .extra.campo { font-size: 14px; }
 .dias > div { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
-.dias span { display: grid; place-items: center; height: 44px; border: 1px solid var(--contorno); border-radius: 12px; background: var(--papel); color: var(--apoio); font-weight: 700; }
-.dias input:checked + span { border-color: var(--roxo); background: var(--roxo); color: #fff; }
+.dias span { display: grid; place-content: center; height: 54px; border: 1px solid var(--contorno); border-radius: 12px; background: var(--papel); color: var(--apoio); font-size: 14px; line-height: 18px; font-weight: 500; text-align: center; }
+.dias input:checked + span { border: 2px solid var(--roxo-escuro); background: var(--roxo); color: #fff; font-weight: 700; }
+.dias input:checked + span::after { content: '✓'; font-size: 15px; line-height: 16px; } /* marcado não depende só da cor */
+.dias p { margin-top: 10px; color: var(--tinta); font-size: 15px; font-weight: 700; }
 .excluir { min-height: 48px; color: var(--perigo); font-size: 16px; font-weight: 700; }
 .confirmar { padding: 16px; border: 1px solid #fca5a5; border-radius: 18px; background: #fef2f2; }
 .confirmar p { margin-bottom: 12px; font-weight: 600; }
