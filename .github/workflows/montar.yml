@@ -1,7 +1,7 @@
 name: Montar e publicar
 
 # A cada mudança: confere as regras, publica o webapp e monta o APK.
-# Pelo botão "Run workflow", também usa o APK em três versões do Android emuladas.
+# Pelo botão "Run workflow", também usa o APK em quatro versões do Android emuladas.
 # Para atualizar tudo pelo site do GitHub, envie um fonte.zip com o projeto: o primeiro passo abre e grava os arquivos.
 
 on:
@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34, 36]
+        api: [30, 34, 35, 36]
     steps:
       - uses: actions/checkout@v7
         with:
