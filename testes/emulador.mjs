@@ -95,7 +95,8 @@ sh('settings put global auto_time 0'); sh('settings put global auto_time_zone 0'
 sh('settings put global hide_error_dialogs 1'); // o emulador às vezes trava o próprio launcher e a janela dele cobre o app
 tenta(() => sh('cmd statusbar collapse')); await relogio('2026-12-24 08:30:00');
 
-await passo('instala', () => { adb('install', '-r', '-g', APK); sh(`appops set ${PACOTE} SYSTEM_ALERT_WINDOW deny`); }); // o -g libera até sobrepor, que na vida real começa desligada
+const sobrepor = (como) => ['', '--uid '].forEach((x) => tenta(() => sh(`appops set ${x}${PACOTE} SYSTEM_ALERT_WINDOW ${como}`)));
+await passo('instala', async () => { adb('install', '-r', '-g', APK); await espera(() => sh('ping -c 1 -W 2 10.0.2.2'), 60, 'o emulador ter rede'); });
 await passo('cria o acesso e entra', async () => {
   await abrirApp();
   await espera(() => naTela(`document.querySelector('#entrada-enviar').textContent==='Criar acesso'`), 20, 'botão Criar acesso'); await dorme(1); foto('entrada');
@@ -157,6 +158,7 @@ await passo('importância baixa também toca e abre a tela, por 20 segundos', as
   await espera(() => !naFrente().includes('AlarmeActivity'), 15, 'a tela fechar'); confere(notificacoes().some((x) => x.titulo.includes('água') && x.canal === 'quieto_1'), JSON.stringify(notificacoes()));
 });
 await passo('em uso, sem "Sobrepor a outros apps": aviso no topo, tocando, com os botões', async () => {
+  sobrepor('deny'); // o -g da instalação libera até isso, que na vida real começa desligado
   await desbloquear(); sh('input keyevent KEYCODE_HOME'); await dorme(2); await relogio('2026-12-24 09:24:56'); await espera(() => notificacoes().some((x) => x.titulo.includes('água') && x.texto.includes('5 minutos')), 15, 'avisar'); await toca('em uso'); foto('em-uso-sem-permissao'); confere(!naFrente().includes('AlarmeActivity'), 'abriu a tela sem a permissão');
   sh('cmd statusbar expand-notifications'); await dorme(2); foto('gaveta'); await tocar('Concluir'); await dorme(1); confere(tarefa('Comprar água').concluidaEm, 'o botão da notificação não concluiu'); await paraDeTocar(3, 'ao concluir pela notificação'); sh('cmd statusbar collapse');
 });
@@ -166,7 +168,7 @@ await passo('teste do alarme com o app aberto: abre a tela por cima e toca; Conc
   await alarmeNaTela(); await toca('teste'); await dorme(1); foto('teste-com-app-aberto'); confere(xmlDaTela().includes('Teste do alarme'), 'não é o teste'); await tocar('Concluir'); await espera(() => naFrente().includes('PrincipalActivity'), 10, 'voltar para o app'); await paraDeTocar(3, 'ao concluir o teste'); confere(!notificacoes().some((x) => x.titulo.includes('Teste')), 'a notificação do teste ficou');
 });
 await passo('em uso, com "Sobrepor a outros apps": abre a tela cheia por cima de outro app', async () => {
-  confere(await naTela(`document.querySelector('.liberar').textContent.includes('Sobrepor a outros apps')`), 'o app não pediu a permissão'); foto('falta-liberar'); sh(`appops set ${PACOTE} SYSTEM_ALERT_WINDOW allow`); await dorme(1);
+  confere(await naTela(`document.querySelector('.liberar').textContent.includes('Sobrepor a outros apps')`), 'o app não pediu a permissão'); foto('falta-liberar'); sobrepor('allow'); await dorme(1);
   await testar(); sh('am start -a android.settings.SETTINGS'); await dorme(2); confere(!naFrente().includes(PACOTE), naFrente()); await alarmeNaTela(); await toca('em uso'); await dorme(1); foto('em-uso-tela-cheia'); sh('input keyevent KEYCODE_VOLUME_DOWN'); await paraDeTocar(3, 'no botão de volume'); confere(naFrente().includes('AlarmeActivity'), 'o volume fechou a tela');
   await tocar('Fechar'); await espera(() => naFrente() && !naFrente().includes(PACOTE), 10, 'voltar para o outro app'); foto('de-volta-ao-outro-app');
   await testar(); sh('input keyevent KEYCODE_HOME'); await alarmeNaTela(); await toca('em uso de novo'); sh('input keyevent KEYCODE_HOME'); await paraDeTocar(4, 'ao sair pelo botão início'); sh('cmd statusbar expand-notifications'); await dorme(2); foto('gaveta-depois-do-teste'); sh('cmd statusbar collapse'); await abrirApp(); confere(!(await naTela(`(document.querySelector('.liberar')||{textContent:''}).textContent.includes('Sobrepor')`)), 'continuou pedindo a permissão');
@@ -178,7 +180,7 @@ await passo('reunião no bloqueio: Entrar pede o desbloqueio, abre o link e cala
   sh('input keyevent KEYCODE_HOME'); await relogio('2026-12-24 09:54:56'); await dorme(12); confere(!notificacoes().some((x) => x.titulo.includes('Reunião de resultados')), 'avisou de novo'); return `abriu ${onde}`;
 });
 await passo('reunião com o celular em uso: Entrar direto da notificação', async () => {
-  await abrirApp(); const r = await nova({ titulo: 'Alinhamento com o RH', tipo: 'reuniao', imp: 'media', hora: '10:30', fim: '11:00', link: 'https://meet.google.com/xyz-abcd-efg' }); confere(r === 'Reunião salva. Toca hoje às 10:15', r); sh(`appops set ${PACOTE} SYSTEM_ALERT_WINDOW deny`); sh('input keyevent KEYCODE_HOME'); sh(`service call notification 1 s16 ${PACOTE} i32 0`); await dorme(1); // tira a notificação antiga, para a gaveta mostrar só esta
+  await abrirApp(); const r = await nova({ titulo: 'Alinhamento com o RH', tipo: 'reuniao', imp: 'media', hora: '10:30', fim: '11:00', link: 'https://meet.google.com/xyz-abcd-efg' }); confere(r === 'Reunião salva. Toca hoje às 10:15', r); sobrepor('deny'); sh('input keyevent KEYCODE_HOME'); sh(`service call notification 1 s16 ${PACOTE} i32 0`); await dorme(1); // tira a notificação antiga, para a gaveta mostrar só esta
   await relogio('2026-12-24 10:14:56'); await espera(() => notificacoes().some((x) => x.titulo.includes('Alinhamento')), 15, 'avisar'); await dorme(1.5); foto('reuniao-em-uso'); sh('cmd statusbar expand-notifications'); await dorme(2); foto('reuniao-na-gaveta'); await tocar('Entrar');
   await espera(() => Object.values(estado().registros).some((x) => x.dados.k === 'feita' && x.dados.tarefa === tarefa('Alinhamento com o RH').id), 10, 'marcar que entrou'); await dorme(2); const onde = naFrente(); confere(!onde.includes(PACOTE), onde); sh('input keyevent KEYCODE_HOME'); return `abriu ${onde}`;
 });
@@ -212,7 +214,8 @@ if (APK_REAL) {
   await passo('APK de verdade conversa com o banco de verdade', async () => {
     await bloquear(); await desbloquear(); await dorme(2); tenta(() => sh('locksettings clear --old 1234')); await bloquear(); await desbloquear(); adb('uninstall', PACOTE); adb('install', APK_REAL); sh(`date ${new Date().toLocaleString('sv-SE', { timeZone: 'America/Bahia' }).replace(/(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)/, '$2$3$4$5$1.$6')}`);
     // Uma senha errada de propósito: só o banco de verdade sabe responder que ela não confere.
-    sh(`am start -W -n ${PACOTE}/.PrincipalActivity`); await dorme(12); foto('apk-de-verdade'); sh('input keyevent KEYCODE_TAB'); sh('input text teste-emulador'); sh('input keyevent KEYCODE_TAB'); sh('input text senha-errada'); await dorme(1); sh('input keyevent KEYCODE_ENTER'); await dorme(8); foto('resposta-do-banco');
+    sh(`am start -W -n ${PACOTE}/.PrincipalActivity`); await dorme(12); foto('apk-de-verdade'); const campos = await espera(() => { const l = [...xmlDaTela().matchAll(/class="android\.widget\.EditText"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].map((m) => m.slice(1).map(Number)); return l.length >= 2 && l; }, 30, 'os campos de entrada');
+    const [x1, y1, x2, y2] = campos[0]; sh(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`); await dorme(1.5); sh('input text teste-emulador'); sh('input keyevent KEYCODE_TAB'); await dorme(0.5); sh('input text senha-errada'); await dorme(1); sh('input keyevent KEYCODE_ENTER'); await dorme(8); foto('resposta-do-banco');
     await espera(() => /não conferem/.test(xmlDaTela()), 30, 'o banco responder que a senha não confere');
   });
 }

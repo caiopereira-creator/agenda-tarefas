@@ -225,7 +225,9 @@ test('quem está devendo: passou do prazo ou, sem prazo, do dia', () => {
   const sem = pontual({ hora: '09:00' });
   assert.equal(R.devendoDesde(sem, '2026-12-24', '08:00'), null); assert.equal(R.devendoDesde(sem, '2026-12-24', '09:30'), '2026-12-24');
   assert.equal(R.devendoDesde({ ...sem, concluidaEm: em('2026-12-25', '10:00') }, '2026-12-26', '08:00'), null);
-  assert.equal(R.devendoDesde(recorrente({ frequencia: 'diaria' }), '2026-12-26', '08:00'), null);
+  const todoDia = recorrente({ frequencia: 'diaria', hora: '09:00' }); const nada = new Set();
+  assert.equal(R.devendoDesde(todoDia, '2026-12-26', '08:59', nada), null); assert.equal(R.devendoDesde(todoDia, '2026-12-26', '09:01', nada), '2026-12-26'); assert.equal(R.devendoDesde(todoDia, '2026-12-26', '09:01', new Set(['r|2026-12-26'])), null);
+  assert.equal(R.devendoDesde(recorrente({ frequencia: 'diaria' }), '2026-12-26', '23:00', nada), null); assert.equal(R.devendoDesde({ ...todoDia, categoria: 'sirtec' }, '2026-12-25', '10:00', nada), null); // sem horário; feriado
 });
 
 test('cobrar conta as vezes e não apaga desde quando está devendo', () => {

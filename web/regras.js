@@ -86,8 +86,10 @@
   }
 
   // Desde que dia a tarefa está devendo: passou do prazo ou, sem prazo, do dia e horário dela. Null se está em dia.
-  function devendoDesde(t, hoje, hora) {
-    if (t.tipo !== 'pontual' || t.concluidaEm) return null;
+  // Da recorrente só conta a de hoje: a que não foi feita ontem não se acumula.
+  function devendoDesde(t, hoje, hora, feitas) {
+    if (t.tipo === 'recorrente') return t.hora && t.hora < hora && ocorre(t, hoje) && !feitas.has(idFeita(t.id, hoje)) ? hoje : null;
+    if (t.concluidaEm) return null;
     if (t.devendoDesde) return t.devendoDesde;
     const dia = diaValido(t, t.prazoData || t.data);
     const limite = t.prazoData ? t.prazoHora : t.hora;

@@ -282,7 +282,7 @@
     const quantas = (n) => contar(n, 'tarefa', 'tarefas');
     const itemDe = (t) => {
       const s = t.tipo === 'pontual' ? R.situacao(t, hoje) : { data: hoje, adiada: 0 };
-      return { t, dia: s.data, hora: t.hora || null, feita: false, adiada: s.adiada, desde: t.responsavel ? R.devendoDesde(t, hoje, agora) : null, cobrancas: R.vezesCobrada(t) };
+      return { t, dia: s.data, hora: t.hora || null, feita: false, adiada: s.adiada, desde: t.responsavel ? R.devendoDesde(t, hoje, agora, listas.feitas) : null, cobrancas: R.vezesCobrada(t) };
     };
     const ordem = (i) => (i.desde ? `0${i.desde}` : `1${i.dia}`) + (i.hora || '99');
     const resumir = (id, pessoa) => {
