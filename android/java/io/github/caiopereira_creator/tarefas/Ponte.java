@@ -15,6 +15,7 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.Iterator;
 
 /** O que as telas (web/dados.js) podem pedir ao Android. */
 final class Ponte {
@@ -54,18 +55,37 @@ final class Ponte {
                         .put("chamado", Chamado.situacao(e))
                         .put("versao", Sincronizador.versao(c))
                         .put("toques", e.has("toques") ? e.getJSONObject("toques") : new JSONObject())
-                        .put("permissoes", new JSONObject()
-                                .put("notificacoes", PrincipalActivity.notificacoesLiberadas(c))
-                                .put("telaCheia", PrincipalActivity.telaCheiaLiberada(c))
-                                .put("sobrepor", Settings.canDrawOverlays(c))
-                                .put("xiaomiTela", Xiaomi.abreTela(c) || confirmado(e, "xiaomiTela"))
-                                .put("xiaomiInicio", Xiaomi.inicioAutomatico(c) || confirmado(e, "xiaomiInicio"))
-                                .put("bateria", PrincipalActivity.bateriaLiberada(c)))
+                        .put("permissoes", permissoes(c, e))
                         .toString();
             } catch (JSONException erro) {
                 throw new IllegalStateException(erro);
             }
         }
+    }
+
+    private static JSONObject permissoes(Context c, JSONObject e) throws JSONException {
+        return new JSONObject()
+                .put("notificacoes", PrincipalActivity.notificacoesLiberadas(c))
+                .put("telaCheia", PrincipalActivity.telaCheiaLiberada(c))
+                .put("sobrepor", Settings.canDrawOverlays(c))
+                .put("xiaomiTela", Xiaomi.abreTela(c) || confirmado(e, "xiaomiTela"))
+                .put("xiaomiInicio", Xiaomi.inicioAutomatico(c) || confirmado(e, "xiaomiInicio"))
+                .put("bateria", PrincipalActivity.bateriaLiberada(c));
+    }
+
+    /** "nada" ou o que a pessoa ainda não liberou para o alarme funcionar. */
+    static String falta(Context c, JSONObject e) {
+        StringBuilder s = new StringBuilder();
+        try {
+            JSONObject p = permissoes(c, e);
+            for (Iterator<String> i = p.keys(); i.hasNext(); ) {
+                String qual = i.next();
+                if (!p.getBoolean(qual)) s.append(s.length() == 0 ? "" : ",").append(qual);
+            }
+        } catch (JSONException erro) {
+            throw new IllegalStateException(erro);
+        }
+        return s.length() == 0 ? "nada" : s.toString();
     }
 
     @JavascriptInterface

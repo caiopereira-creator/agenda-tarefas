@@ -44,7 +44,7 @@ final class Sincronizador {
             JSONObject e = Armazem.abrir(c);
             url = e.optString("url");
             chave = e.optString("chave");
-            quem = "MinhasTarefas/" + versao(c) + " (Android " + Build.VERSION.SDK_INT + "; " + Build.MODEL + "; chamado: " + Chamado.situacao(e) + ")";
+            quem = "MinhasTarefas/" + versao(c) + " (Android " + Build.VERSION.SDK_INT + "; " + Build.MODEL + "; chamado: " + Chamado.situacao(e) + "; falta: " + Ponte.falta(c, e) + ")";
         }
         HttpURLConnection h = (HttpURLConnection) new URL(url + "/rest/v1/rpc/" + funcao).openConnection();
         try {
