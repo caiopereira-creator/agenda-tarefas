@@ -116,34 +116,21 @@
     return itens.sort(comparar);
   }
 
-  // Blocos que se sobrepõem dividem a largura. Recebe [{ topo, altura }] e escreve em cada um coluna, colunas
-  // e largura (quantas colunas ocupa: cresce para a direita enquanto houver lugar).
-  function encaixar(blocos) {
-    const bate = (a, b) => a.topo < b.topo + b.altura && b.topo < a.topo + a.altura;
-    let grupo = [];
-    let fim = -1;
-    const fechar = () => {
-      const livres = [];
-      for (const b of grupo) {
-        let c = livres.findIndex((ate) => ate <= b.topo);
-        if (c < 0) c = livres.push(0) - 1;
-        livres[c] = b.topo + b.altura;
-        b.coluna = c;
-      }
-      for (const b of grupo) {
-        b.colunas = livres.length;
-        b.largura = 1;
-        while (b.coluna + b.largura < b.colunas && !grupo.some((o) => o.coluna === b.coluna + b.largura && bate(o, b))) b.largura++;
-      }
-      grupo = [];
-    };
-    for (const b of [...blocos].sort((x, y) => x.topo - y.topo || y.altura - x.altura)) {
-      if (b.topo >= fim) fechar();
-      grupo.push(b);
-      fim = Math.max(grupo.length === 1 ? -1 : fim, b.topo + b.altura);
+  // Cobrar é a tarefa que depende de outra pessoa: tem responsável, já foi cobrada ou o prazo chegou.
+  const paraCobrar = (t, hoje) => t.tipo === 'pontual' && (!!t.responsavel || !!t.cobrada || (!!t.prazoData && t.prazoData <= hoje));
+
+  // A tela Agora. Recebe a agenda de hoje e põe cada item num lugar só.
+  function separarDia(itens, hora, hoje) {
+    const pendentes = itens.filter((i) => !i.feita && !(i.reuniao && i.t.fim <= hora));
+    const foco = pendentes.find((i) => i.reuniao && i.hora <= hora) || pendentes.find((i) => i.hora && i.hora >= hora) || null;
+    const saida = { foco, cobrar: [], passou: [], depois: [], semHora: [], feitas: itens.filter((i) => i.feita) };
+    for (const i of pendentes) {
+      if (i === foco) continue;
+      if (!i.reuniao && paraCobrar(i.t, hoje)) saida.cobrar.push(i);
+      else if (!i.hora) saida.semHora.push(i);
+      else saida[i.hora < hora && !i.reuniao ? 'passou' : 'depois'].push(i);
     }
-    fechar();
-    return blocos;
+    return saida;
   }
 
   // Tarefas em aberto de cada pessoa. A chave '' é das que estão sem responsável (ou com um que foi excluído).
@@ -254,7 +241,7 @@
 
   return {
     MINUTO, PESO, somarDias, diferencaDias, diaDaSemana, ultimoDiaDoMes, dataDe, horaDe, instante,
-    situacao, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia, encaixar,
+    situacao, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia, separarDia,
     abertasPorPessoa, avisosEntre, proximoAviso, textoAviso, lerLink, servicoDoLink,
   };
 });

@@ -11,16 +11,16 @@
   const IMPORTANCIA = { alta: 'alta', media: 'média', baixa: 'baixa' };
   const SINAL = { alta: '🔴', media: '🟡', baixa: '🟢' };
   const CATEGORIA = { sirtec: 'Sirtec', pessoal: 'Pessoal' };
-  const SOLTAS_NA_SEMANA = 4; // tarefas sem horário que cabem no alto de cada dia
+  const ITENS_POR_DIA = 3; // na semana do celular, dia fechado mostra só estes
 
-  const grande = window.matchMedia('(min-width: 900px)'); // computador
+  const grande = window.matchMedia('(min-width: 900px)'); // computador: Agora e Semana ficam na mesma tela
   let hoje = R.dataDe(Date.now());
-  let tela = 'agenda'; // agenda | tarefas | recorrentes | responsaveis
-  let visao = lembrar('visao') || (grande.matches ? 'semana' : 'dia');
-  let dia = hoje; // dia aberto na agenda
+  let tela = 'agora'; // agora | semana | tarefas | responsaveis
+  let diaDaSemana = hoje; // um dia da semana que está à mostra
+  let diaAberto = null; // na semana do celular, além de hoje
+  let soReunioes = lembrar('so-reunioes') === 'sim';
+  let recorrentes = false; // na tela Tarefas: pontuais ou recorrentes
   let categoria = lembrar('categoria') || 'tudo';
-  let escondidos = (lembrar('escondidos') || '').split(',').filter(Boolean); // o que foi desmarcado em Mostrar
-  let soltasAbertas = false;
   let pessoaAberta = null;
 
   // Só preferências desta tela; tarefas e reuniões ficam em dados.js.
@@ -86,11 +86,15 @@
     const segunda = R.somarDias(data, -((R.diaDaSemana(data) + 6) % 7));
     return [0, 1, 2, 3, 4, 5, 6].map((n) => R.somarDias(segunda, n));
   }
-  function tituloDaSemana(semana, curto) {
+  function tituloDaSemana(semana) {
     const [a, b] = [partes(semana[0]), partes(semana[6])];
-    if (a.mes === b.mes) return `${a.dia} a ${b.dia} ${curto ? b.mes.slice(0, 3) : `de ${b.mes}`}`;
-    const semZero = (curta) => curta.split('/').map(Number).join('/');
-    return curto ? `${semZero(a.curta)} a ${semZero(b.curta)}` : `${a.dia} de ${a.mes} a ${b.dia} de ${b.mes}`;
+    const ano = [a.ano, b.ano].includes(partes(hoje).ano) ? '' : ` ${b.ano}`;
+    if (a.mes !== b.mes) return `${a.dia} ${a.mes.slice(0, 3)} a ${b.dia} ${b.mes.slice(0, 3)}${ano}`;
+    return ano ? `${a.dia} a ${b.dia} ${b.mes.slice(0, 3)}${ano}` : `${a.dia} a ${b.dia} de ${b.mes}`;
+  }
+  function emTexto(minutos) { // "18 minutos", "2 horas e 5 minutos"
+    const nome = (n, um) => (n ? `${n} ${um}${n === 1 ? '' : 's'}` : '');
+    return [nome(Math.floor(minutos / 60), 'hora'), nome(minutos % 60, 'minuto')].filter(Boolean).join(' e ');
   }
   function antes(hora, quanto) {
     const m = (R.minutos(hora) - quanto + 1440) % 1440;
@@ -129,16 +133,18 @@
   }
 
   // ---- pedaços usados em várias telas ----
+  const prazoVenceu = (t) => !!t.prazoData && (t.prazoData < hoje || (t.prazoData === hoje && !!t.prazoHora && t.prazoHora < R.horaDe(Date.now())));
+
   // A linha de baixo de uma tarefa ou reunião: "09:00, João, prazo hoje às 16:00". "com" diz o que entra nela.
   function detalhes(item, com) {
     const { t } = item;
     const lista = [];
     const por = (texto, classe) => lista.push([texto, classe]);
     if (item.reuniao) {
-      por(`${t.hora} às ${t.fim}`);
+      por(com.hora ? `${t.hora} às ${t.fim}` : `até ${t.fim}`);
       const link = R.lerLink(t.link);
       if (t.local) por(t.local);
-      else if (link && !com.apertado) por(R.servicoDoLink(link));
+      else if (link) por(R.servicoDoLink(link));
     } else {
       if (com.quando) por(t.tipo === 'recorrente' ? repeticao(t) + (item.hora ? ` às ${item.hora}` : '') : comHora(item.dia, item.hora));
       if (com.hora && item.hora) por(item.hora);
@@ -146,8 +152,7 @@
       if (com.categoria) por(CATEGORIA[t.categoria]);
       if (com.categoria && t.tipo === 'recorrente') por(repeticao(t));
       if (t.tipo === 'pontual' && !item.feita) {
-        const venceu = !!t.prazoData && (t.prazoData < hoje || (t.prazoData === hoje && !!t.prazoHora && t.prazoHora < R.horaDe(Date.now())));
-        if (venceu) por(`prazo venceu ${comHora(t.prazoData, t.prazoHora)}`, 'venceu');
+        if (prazoVenceu(t)) por(`prazo venceu ${comHora(t.prazoData, t.prazoHora)}`, 'venceu');
         else if (t.cobrada) por('cobrar de novo', 'forte');
         else if (item.soPrazo) por('prazo', 'forte');
         else if (t.prazoData) por(`prazo ${comHora(t.prazoData, t.prazoHora)}`, 'forte');
@@ -175,27 +180,36 @@
     const falta = R.instante(data, t.hora) - Date.now();
     if (falta > 0 && falta <= 30 * R.MINUTO) marcar(t, data, true);
   }
-  function botaoEntrar(t, data, soIcone) {
+  function botaoEntrar(t, data, texto) {
     const link = R.lerLink(t.link);
-    if (!link || data < hoje) return null;
+    if (!link || R.instante(data, t.fim) + 30 * R.MINUTO < Date.now()) return null; // reunião costuma passar do horário
     return el('a', {
       class: 'entrar', href: link, target: '_blank', rel: 'noopener noreferrer', 'data-foco': `e|${t.id}|${data}`, 'aria-label': `Entrar em ${t.titulo}`,
       onclick: (ev) => { entrar(t, data); if (Dados.nativo) { ev.preventDefault(); Dados.abrirLink(link); } },
-    }, icone('video'), soIcone ? null : el('span', null, 'Entrar'));
+    }, icone('video'), el('span', null, texto || 'Entrar'));
+  }
+  async function copiarLink(t) {
+    let deu = true;
+    try { await Dados.copiar(R.lerLink(t.link)); } catch (e) { deu = false; }
+    $('#ficha').close();
+    recado(deu ? 'Link copiado' : 'O navegador não deixou copiar o link');
   }
   const acabou = (item) => item.reuniao && R.instante(item.dia, item.t.fim) < Date.now();
+
+  const marca = (item) => (item.reuniao ? el('span', { class: 'marca-reuniao' }) : caixinha(item));
+  const titulo = (item, etiqueta) => el('button', { class: 'corpo', 'data-foco': `c|${item.t.id}|${item.dia}`, onclick: () => abrirFicha(item.t, item.dia) }, etiqueta);
 
   function linha(item, com) {
     const { t } = item;
     return el('li', { class: `linha${item.feita ? ' feita' : ''}${acabou(item) ? ' passou' : ''}` },
-      com.coluna ? el('span', { class: 'hora' }, item.hora || '') : null,
-      item.reuniao ? el('span', { class: 'quadrado' }) : caixinha(item),
-      el('button', { class: 'corpo', 'data-foco': `c|${t.id}|${item.dia}`, onclick: () => abrirFicha(t, item.dia) },
-        el('span', { class: 'titulo' }, t.titulo), detalhes(item, com)),
+      com.coluna && item.hora ? el('span', { class: 'hora' }, item.hora) : null, marca(item),
+      titulo(item, [el('span', { class: 'titulo' }, t.titulo), detalhes(item, com)]),
       item.reuniao ? botaoEntrar(t, item.dia) : podeCobrar(item) ? botaoCobrei(t) : null);
   }
   const listaDe = (itens, com) => el('ul', { class: 'lista' }, itens.map((i) => linha(i, com)));
   const vazio = (titulo, texto) => el('div', { class: 'vazio' }, el('strong', null, titulo), el('span', null, texto));
+
+  const secao = (nome, itens, com) => (itens.length ? el('section', { class: 'grupo' }, el('h2', null, nome), listaDe(itens, com)) : null);
 
   const botaoAjustes = () => el('button', { class: 'so-icone so-celular', 'aria-label': 'Ajustes', 'data-foco': 'ajustes', onclick: abrirAjustes }, icone('ajustes'));
   function alternar(nome, opcoes, atual, escolher) {
@@ -204,180 +218,106 @@
     }, texto)));
   }
 
-  // ---- agenda ----
-  function visiveis(itens) {
-    return grande.matches ? itens.filter((i) => !escondidos.includes(i.reuniao ? 'reunioes' : i.t.categoria)) : itens;
-  }
-  const itensDo = (data) => visiveis(R.agendaDoDia(Dados.listas(), data, hoje));
-  function irPara(data) { dia = data; soltasAbertas = false; desenhar(); }
-  function andar(n) { irPara(R.somarDias(dia, n * (visao === 'dia' ? 1 : 7))); }
-
-  function topoAgenda() {
-    const semana = semanaDe(dia);
-    const p = partes(dia);
-    const ehDia = visao === 'dia';
-    const seta = (n, nome, nomeIcone) => el('button', { class: 'so-icone', 'aria-label': nome, 'data-foco': `s|${n}`, onclick: () => andar(n) }, icone(nomeIcone));
-    const setaAntes = seta(-1, ehDia ? 'Dia anterior' : 'Semana anterior', 'antes');
-    const setaDepois = seta(1, ehDia ? 'Próximo dia' : 'Próxima semana', 'depois');
-    const longe = ehDia ? dia !== hoje : !semana.includes(hoje);
-    const botaoHoje = grande.matches || longe ? el('button', { class: 'hoje', 'data-foco': 'hoje', onclick: () => irPara(hoje) }, 'Hoje') : null;
-    const troca = alternar('Visão', [['dia', 'Dia'], ['semana', 'Semana']], visao, (v) => { visao = v; lembrar('visao', v); });
-    const outroAno = p.ano !== partes(hoje).ano;
-    let titulo;
-    if (grande.matches) titulo = [el('h1', null, (ehDia ? `${maiuscula(p.semana)}, ${p.dia} de ${p.mes}` : tituloDaSemana(semana)) + (outroAno ? ` de ${p.ano}` : '')), setaAntes, setaDepois, botaoHoje];
-    else if (ehDia) titulo = [el('h1', null, outroAno ? `${maiuscula(p.mes.slice(0, 3))} ${p.ano}` : maiuscula(p.mes)), botaoHoje];
-    else titulo = [setaAntes, el('h1', null, tituloDaSemana(semana, true)), setaDepois];
-    return [
-      el('div', { class: `barra${ehDia ? '' : ' da-semana'}${!ehDia || longe ? ' apertada' : ''}` }, el('div', { class: 'nome' }, titulo), troca, botaoAjustes()),
-      ehDia ? tira(semana) : null,
-    ];
-  }
-
-  function pontos(itens) {
-    const cores = itens.some((i) => i.reuniao) ? ['reuniao'] : [];
-    for (const c of ['alta', 'media', 'baixa']) if (itens.some((i) => !i.reuniao && !i.feita && i.t.importancia === c)) cores.push(c);
-    return cores.slice(0, 3);
-  }
-  function botaoDoDia(data, comPontos, aoTocar) {
-    const p = partes(data);
-    return el('button', {
-      class: `dia${data === dia ? ' aberto' : ''}${data === hoje ? ' e-hoje' : ''}`, 'data-foco': `d|${data}`,
-      'aria-label': `${p.semana}, ${p.dia} de ${p.mes}`, 'aria-pressed': String(data === dia), 'aria-current': data === hoje ? 'date' : null, onclick: aoTocar,
-    }, el('span', null, maiuscula(p.semanaCurta)), el('strong', null, String(Number(data.slice(8)))),
-      comPontos ? el('span', { class: 'pontos' }, pontos(itensDo(data)).map((c) => el('i', { class: c }))) : null);
-  }
-  const tira = (semana) => el('div', { class: 'tira' }, semana.map((d) => botaoDoDia(d, true, () => irPara(d))));
-
-  function semHorario(itens) {
-    if (!itens.length) return null;
-    const ordem = itens.filter((i) => !i.feita).concat(itens.filter((i) => i.feita));
-    return el('section', { class: `sem-horario${soltasAbertas ? ' aberta' : ''}` },
-      el('div', { class: 'cabeca' }, el('h2', null, 'Sem horário'),
-        el('button', { class: 'ver-mais', 'data-foco': 'soltas', hidden: true, onclick: () => { soltasAbertas = !soltasAbertas; desenhar(); } })),
-      el('ul', { class: 'soltas', 'data-chave': `soltas|${dia}` }, ordem.map((i) => el('li', { class: `solta ${i.t.importancia}${i.feita ? ' feita' : ''}` }, caixinha(i),
-        el('button', { class: 'corpo', 'data-foco': `c|${i.t.id}|${i.dia}`, onclick: () => abrirFicha(i.t, i.dia) },
-          el('span', { class: 'titulo' }, i.t.titulo), nomeDe(i.t) ? el('span', { class: 'quem' }, nomeDe(i.t)) : null)))));
-  }
-  function encolherSoltas() { // mostra duas fileiras; o resto fica atrás de "Mais N"
-    const botao = $('.sem-horario .ver-mais');
-    if (!botao) return;
-    const fichas = $$('.sem-horario .solta');
-    const fileiras = [...new Set(fichas.map((f) => f.offsetTop))];
-    const sobra = fichas.filter((f) => f.offsetTop > fileiras[1]);
-    botao.hidden = !sobra.length;
-    botao.textContent = soltasAbertas ? 'Mostrar menos' : `Mais ${sobra.length}`;
-    if (!soltasAbertas) sobra.forEach((f) => { f.hidden = true; });
-  }
-
-  // Põe cada item na altura do seu horário. "px" é a altura de uma hora. O bloco tem a altura ideal quando cabe
-  // antes do próximo item; senão encolhe até a mínima, para os dois não precisarem dividir a largura.
-  function blocosDe(itens, px, ideal, minima) {
-    const comHorario = itens.filter((i) => i.hora);
-    const blocos = comHorario.map((item) => {
-      const inicio = R.minutos(item.hora);
-      const espaco = Math.min(...comHorario.map((i) => R.minutos(i.hora) - inicio).filter((m) => m > 0)) * (px / 60) - 2;
-      const dura = item.reuniao ? (R.minutos(item.t.fim) - inicio) * (px / 60) - 2 : 0;
-      return { item, topo: inicio * (px / 60), altura: Math.max(dura, minima, Math.min(ideal(item), espaco)) };
-    });
-    return R.encaixar(blocos);
-  }
-  const lugar = (b) => `top:${b.topo}px;height:${b.altura}px;left:${(b.coluna / b.colunas) * 100}%;width:calc(${(b.largura / b.colunas) * 100}% - ${b.coluna + b.largura < b.colunas ? 3 : 0}px)`;
-  function bloco(b, apertado) {
-    const { item } = b;
+  // ---- agora ----
+  function destaque(item, hora) {
+    if (!item) return semDestaque();
     const { t } = item;
-    const estreito = b.largura < b.colunas;
-    const avisa = item.reuniao && !apertado && !estreito && b.altura >= 84 && !acabou(item) ? el('span', { class: 'marcas avisa' }, `Avisa ${antes(t.hora, 15)} e ${antes(t.hora, 5)}`) : null;
-    return el('div', { class: `bloco ${item.reuniao ? 'reuniao' : t.importancia}${item.feita ? ' feita' : ''}${acabou(item) ? ' passou' : ''}${b.altura >= 56 ? ' alto' : b.altura < 36 ? ' baixo' : ''}`, style: lugar(b) },
-      item.reuniao ? null : caixinha(item),
-      el('button', { class: 'corpo', 'data-foco': `c|${t.id}|${item.dia}`, title: t.titulo, onclick: () => abrirFicha(t, item.dia) },
-        el('span', { class: 'titulo' }, t.titulo), detalhes(item, { hora: true, apertado }), avisa),
-      item.reuniao ? !(estreito && apertado) && botaoEntrar(t, item.dia, estreito || apertado) : podeCobrar(item) && !estreito && !apertado && botaoCobrei(t));
+    const falta = R.minutos(item.hora) - R.minutos(hora);
+    const quando = falta < 0 ? `Acontecendo agora, até ${t.fim}` : falta === 0 ? (item.reuniao ? 'Começa agora' : 'É agora') : `${item.reuniao ? 'Começa em' : 'Em'} ${emTexto(falta)}`;
+    const entrarJa = item.reuniao && botaoEntrar(t, item.dia, 'Entrar na reunião');
+    return el('section', { class: `destaque ${item.reuniao ? 'reuniao' : t.importancia}`, 'aria-label': 'Agora' },
+      el('div', { class: 'texto' }, el('p', { class: 'quando' }, quando), titulo(item, el('h2', null, t.titulo)), detalhes(item, { hora: true })),
+      item.reuniao
+        ? entrarJa && el('div', { class: 'botoes' }, entrarJa, el('button', { class: 'copiar', 'data-foco': 'copiar', 'aria-label': 'Copiar o link', onclick: () => copiarLink(t) }, grande.matches ? 'Copiar o link' : icone('copiar')))
+        : el('div', { class: 'botoes' }, el('button', { class: 'principal', 'data-foco': 'concluir', onclick: () => marcar(t, item.dia, true) }, 'Concluir'),
+          podeCobrar(item) ? el('button', { 'data-foco': 'cobrei', onclick: () => abrirCobrar(t) }, 'Cobrei') : null));
   }
-  function linhasDeHora(px, de, ate, passo) {
-    const saida = [];
-    for (let h = de; h <= ate; h += passo) saida.push(el('div', { class: 'linha-hora', style: `top:${(h - de) * px}px` }, el('span', null, passo > 1 ? `${String(h).padStart(2, '0')}h` : `${String(h).padStart(2, '0')}:00`)));
-    return saida;
-  }
-  function linhaDeAgora(px) {
-    const agora = R.horaDe(Date.now());
-    return el('div', { class: 'agora', style: `top:${(R.minutos(agora) / 60) * px}px` }, el('span', { 'aria-label': `Agora, ${agora}` }, agora));
-  }
-  // Onde a grade abre: um pouco antes de agora ou do primeiro compromisso do dia.
-  function abrirEm(px, datas, itens) {
-    if (datas.includes(hoje)) return (R.minutos(R.horaDe(Date.now())) / 60) * px - px;
-    const horas = itens.filter((i) => i.hora).map((i) => R.minutos(i.hora) / 60);
-    return (Math.min(8, ...horas) - 0.4) * px;
+  function semDestaque() { // nada mais com horário hoje: mostra o próximo compromisso
+    let proximo = null;
+    for (let n = 1; n <= 30 && !proximo; n++) proximo = R.agendaDoDia(Dados.listas(), R.somarDias(hoje, n), hoje).find((i) => i.hora);
+    return el('section', { class: 'destaque livre', 'aria-label': 'Agora' }, el('div', { class: 'texto' },
+      el('p', { class: 'quando' }, proximo ? `Próximo: ${comHora(proximo.dia, proximo.hora)}` : 'Nada mais com horário hoje'),
+      proximo ? [titulo(proximo, el('h2', null, proximo.t.titulo)), detalhes(proximo, {})] : null));
   }
 
-  // Com nome e prazo na linha de baixo, a tarefa pede uma linha a mais.
-  const alturaIdeal = (item) => (podeCobrar(item) && nomeDe(item.t) && item.t.prazoData ? 64 : 46);
+  function cartaoDeCobranca(item) {
+    const { t } = item;
+    const venceu = prazoVenceu(t);
+    const quando = venceu ? `Prazo venceu ${comHora(t.prazoData, t.prazoHora)}`
+      : t.prazoData === hoje && !t.cobrada ? `Prazo ${t.prazoHora || 'hoje'}` : item.hora || (t.prazoData && !t.cobrada ? `Prazo ${relativa(t.prazoData)}` : 'Sem horário');
+    return el('article', { class: `cobranca ${t.importancia}` },
+      el('div', { class: `quando${venceu ? ' venceu' : ''}` }, caixinha(item), el('span', null, quando)),
+      titulo(item, [el('h3', null, t.titulo), nomeDe(t) ? el('span', { class: 'marcas' }, nomeDe(t)) : null]),
+      botaoCobrei(t));
+  }
 
-  function agendaDoDia() {
-    const PX = 96; // meia hora dá 48, o bastante para um bloco com botão
-    const itens = itensDo(dia);
+  function telaAgora() {
+    const hora = R.horaDe(Date.now());
+    const d = R.separarDia(R.agendaDoDia(Dados.listas(), hoje, hoje), hora, hoje);
+    const cobrar = d.cobrar.length ? el('section', { class: 'cobrar' }, el('h2', null, 'Cobrar hoje'),
+      grande.matches ? listaDe(d.cobrar, { hora: true }) : el('div', { class: 'cobrancas' }, d.cobrar.map(cartaoDeCobranca))) : null;
+    if (grande.matches) return el('div', { class: 'rolagem', 'data-chave': 'agora' }, el('div', { class: 'par' }, destaque(d.foco, hora), cobrar), quadroDaSemana());
+    const com = { coluna: true };
+    return el('div', { class: 'rolagem paginas', 'data-chave': 'agora' }, faltaLiberar(), destaque(d.foco, hora), cobrar,
+      secao('Passou do horário', d.passou, com), secao('Depois', d.depois, com), secao('Sem horário', d.semHora, com), secao('Feitas hoje', d.feitas, com));
+  }
+
+  // ---- semana ----
+  const doFiltro = (itens) => (soReunioes ? itens.filter((i) => i.reuniao) : itens);
+  const itensDo = (data) => doFiltro(R.agendaDoDia(Dados.listas(), data, hoje));
+  function mudarSemana(data) { diaDaSemana = data; diaAberto = null; desenhar(); }
+  function cabecaDaSemana(nivel) {
+    const semana = semanaDe(diaDaSemana);
+    const seta = (n, nome, qual) => el('button', { class: 'so-icone', 'aria-label': nome, 'data-foco': `s|${n}`, onclick: () => mudarSemana(R.somarDias(diaDaSemana, n * 7)) }, icone(qual));
     return [
-      semHorario(itens.filter((i) => !i.hora)),
-      el('div', { class: 'rolagem', 'data-abre': abrirEm(PX, [dia], itens), 'data-chave': `dia|${dia}` },
-        el('div', { class: 'horas', style: `height:${24 * PX}px` }, linhasDeHora(PX, 0, 24, 1), dia === hoje ? linhaDeAgora(PX) : null,
-          el('div', { class: 'trilho' }, blocosDe(itens, PX, alturaIdeal, 46).map((b) => bloco(b))))),
+      el('div', { class: 'barra' }, el(nivel, { class: 'nome' }, tituloDaSemana(semana)), seta(-1, 'Semana anterior', 'antes'), seta(1, 'Próxima semana', 'depois')),
+      el('div', { class: 'filtros' }, alternar('Mostrar', [[false, 'Tudo'], [true, 'Só reuniões']], soReunioes, (v) => { soReunioes = v; lembrar('so-reunioes', v ? 'sim' : 'nao'); }),
+        semana.includes(hoje) ? null : el('button', { class: 'hoje', 'data-foco': 'hoje', onclick: () => mudarSemana(hoje) }, 'Hoje')),
     ];
   }
+  const numero = (data, p) => el('span', { class: 'numero' }, el('strong', null, String(Number(data.slice(8)))), data === hoje ? 'hoje' : p.semanaCurta);
+  const nadaNoDia = () => el('p', { class: 'nada' }, soReunioes ? 'Nenhuma reunião' : 'Nada marcado');
 
   function semanaNoCelular() {
-    const PX = 24;
-    const semana = semanaDe(dia);
-    const porDia = semana.map(itensDo);
-    const horas = porDia.flat().filter((i) => i.hora);
-    const de = Math.min(7, ...horas.map((i) => Math.floor(R.minutos(i.hora) / 60)));
-    const ate = Math.max(18, ...horas.map((i) => Math.ceil(R.minutos(i.reuniao ? i.t.fim : i.hora) / 60)));
-    const soltas = porDia.map((itens) => itens.filter((i) => !i.hora && !i.feita).slice(0, SOLTAS_NA_SEMANA));
-    const alto = Math.max(...soltas.map((s) => s.length)) * 9;
-    const p = partes(dia);
-    const lista = itensDo(dia);
-    return el('div', { class: 'rolagem', 'data-chave': `semana|${semana[0]}` },
-      el('section', { class: 'mini', 'aria-label': 'Semana' },
-        el('div', { class: 'mini-dias' }, semana.map((d) => botaoDoDia(d, false, () => irPara(d)))),
-        el('div', { class: 'mini-grade', style: `height:${alto + (ate - de) * PX + 12}px` },
-          el('div', { class: 'mini-horas', style: `top:${alto + 6}px` }, linhasDeHora(PX, de, ate, 2)),
-          el('div', { class: 'mini-colunas' }, semana.map((d, n) => el('div', { class: d === dia ? 'aberta' : null, onclick: () => irPara(d) },
-            soltas[n].map((i, m) => el('i', { class: i.t.importancia, style: `top:${m * 9}px;height:7px;left:2px;right:2px`, title: i.t.titulo })),
-            blocosDe(porDia[n], PX, () => 7, 7).map((b) => el('i', {
-              class: `${b.item.reuniao ? 'reuniao' : b.item.t.importancia}${b.item.feita ? ' feita' : ''}`, title: b.item.t.titulo,
-              style: `top:${alto + 6 + b.topo - de * PX}px;height:${b.altura}px;left:calc(${(b.coluna / b.colunas) * 100}% + 2px);width:calc(${(b.largura / b.colunas) * 100}% - 4px)`,
-            })))))),
-        el('div', { class: 'legenda' }, [['reuniao', 'Reunião'], ['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']].map(([c, texto]) => el('span', null, el('i', { class: c }), texto)))),
-      el('section', { class: 'do-dia' },
-        el('div', { class: 'cabeca' }, el('h2', null, `${dia === hoje ? 'Hoje, ' : ''}${dia === hoje ? p.semana : maiuscula(p.semana)}, ${p.dia}`),
-          semana.includes(hoje) ? null : el('button', { class: 'hoje', 'data-foco': 'hoje', onclick: () => irPara(hoje) }, 'Hoje')),
-        lista.length ? listaDe(lista, { coluna: true }) : el('p', { class: 'nada' }, 'Nada marcado.')));
+    const semana = semanaDe(diaDaSemana);
+    return el('div', { class: 'rolagem dias-da-semana', 'data-chave': `semana|${semana[0]}` }, semana.map((data) => {
+      const p = partes(data);
+      const itens = itensDo(data);
+      const nome = `${p.semana}, ${p.dia} de ${p.mes}`;
+      if (data === hoje || data === diaAberto || soReunioes) {
+        return el('section', { class: `dia aberto${data === hoje ? ' e-hoje' : ''}`, 'aria-label': nome }, numero(data, p),
+          itens.length ? el('ul', { class: 'itens' }, itens.map((i) => el('li', { class: i.feita ? 'feita' : acabou(i) ? 'passou' : null }, marca(i),
+            titulo(i, [el('span', { class: 'titulo' }, i.hora ? el('b', null, i.reuniao && soReunioes ? `${i.t.hora} às ${i.t.fim} ` : `${i.hora} `) : null, i.t.titulo)]), i.reuniao ? botaoEntrar(i.t, data) : null))) : nadaNoDia());
+      }
+      const pendentes = itens.filter((i) => !i.feita);
+      const mostra = pendentes.length > ITENS_POR_DIA + 1 ? pendentes.slice(0, ITENS_POR_DIA) : pendentes;
+      return el('button', { class: `dia${data < hoje ? ' passou' : ''}`, 'data-foco': `d|${data}`, 'aria-label': `Abrir ${nome}`, onclick: () => { diaAberto = data; desenhar(); } }, numero(data, p),
+        el('span', { class: 'itens' }, mostra.length ? null : nadaNoDia(), mostra.map((i) => el('span', { class: 'resumido' }, el('i', { class: i.reuniao ? 'reuniao' : i.t.importancia }), i.hora ? el('b', null, i.hora) : null, el('span', null, i.t.titulo))),
+          pendentes.length > mostra.length ? el('span', { class: 'resumido' }, `e mais ${pendentes.length - mostra.length}`) : null));
+    }));
   }
 
-  function semanaNoComputador() {
-    const PX = 58;
-    const semana = semanaDe(dia);
-    const porDia = semana.map(itensDo);
-    return el('div', { class: 'rolagem quadro', 'data-chave': `semana|${semana[0]}`, 'data-abre': abrirEm(PX, semana, porDia.flat()) },
-      el('div', { class: 'colunas cabecas' }, el('span'), semana.map((d, n) => {
-        const soltas = porDia[n].filter((i) => !i.hora);
-        const cabem = soltas.length > SOLTAS_NA_SEMANA ? SOLTAS_NA_SEMANA - 1 : SOLTAS_NA_SEMANA;
-        const abrir = () => { visao = 'dia'; lembrar('visao', 'dia'); irPara(d); };
-        const p = partes(d);
-        return el('div', { class: d === hoje ? 'e-hoje' : null },
-          el('button', { class: 'nome-dia', 'data-foco': `d|${d}`, 'aria-label': `Abrir ${p.semana}, ${p.dia} de ${p.mes}`, onclick: abrir }, el('strong', null, String(Number(d.slice(8)))), p.semanaCurta),
-          soltas.slice(0, cabem).map((i) => el('div', { class: `solta ${i.t.importancia}${i.feita ? ' feita' : ''}` }, caixinha(i),
-            el('button', { class: 'corpo', 'data-foco': `c|${i.t.id}|${d}`, title: i.t.titulo, onclick: () => abrirFicha(i.t, d) }, el('span', { class: 'titulo' }, i.t.titulo)))),
-          soltas.length > cabem ? el('button', { class: 'ver-mais', 'data-foco': `v|${d}`, onclick: abrir }, `Mais ${soltas.length - cabem}`) : null);
-      })),
-      el('div', { class: 'horas', style: `height:${24 * PX}px` }, linhasDeHora(PX, 0, 24, 1),
-        el('div', { class: 'colunas' }, el('span'), semana.map((d, n) => el('div', { class: 'faixa' }, d === hoje ? linhaDeAgora(PX) : null,
-          el('div', { class: 'trilho' }, blocosDe(porDia[n], PX, () => 40, 27).map((b) => bloco(b, true))))))));
+  function quadroDaSemana() {
+    const semana = semanaDe(diaDaSemana);
+    return el('section', { class: 'semana' }, el('div', { class: 'cabeca' }, cabecaDaSemana('h2')),
+      el('div', { class: 'quadro', style: `grid-template-columns:${semana.map((d) => `minmax(0,${d === hoje ? 1.35 : R.diaDaSemana(d) % 6 ? 1 : 0.72}fr)`).join(' ')}` }, semana.map((data) => {
+        const p = partes(data);
+        const itens = itensDo(data);
+        return el('article', { class: `coluna${data === hoje ? ' e-hoje' : ''}` }, el('h3', null, el('strong', null, String(Number(data.slice(8)))), data === hoje ? 'hoje' : R.diaDaSemana(data) % 6 ? p.semana.replace('-feira', '') : p.semanaCurta),
+          itens.length ? itens.map((i) => el('div', { class: `item${i.feita ? ' feita' : ''}${acabou(i) || (data < hoje && !i.feita) ? ' passou' : ''}` }, marca(i),
+            titulo(i, [el('b', null, i.reuniao ? `${i.t.hora} às ${i.t.fim}` : i.hora || 'Sem horário'), el('span', { class: 'titulo' }, i.t.titulo), nomeDe(i.t) ? el('span', { class: 'marcas' }, nomeDe(i.t)) : null]),
+            i.reuniao && (data === hoje || soReunioes) ? botaoEntrar(i.t, data) : null)) : nadaNoDia());
+      })));
   }
 
   // ---- tarefas, recorrentes e responsáveis ----
   const daCategoria = (x) => categoria === 'tudo' || (x.t || x).categoria === categoria;
-  const topoSimples = (titulo, ...resto) => [el('div', { class: 'barra' }, el('div', { class: 'nome' }, el('h1', null, titulo)), botaoAjustes()), resto];
-  const filtro = () => alternar('Categoria', [['tudo', 'Tudo'], ['sirtec', 'Sirtec'], ['pessoal', 'Pessoal']], categoria, (v) => { categoria = v; lembrar('categoria', v); });
-  const secao = (titulo, itens, com) => (itens.length ? el('section', { class: 'grupo' }, el('h2', null, titulo), listaDe(itens, com)) : null);
+  function escolherCategoria() {
+    const campo = el('select', { 'aria-label': 'Categoria', 'data-foco': 'categoria', onchange: (ev) => { categoria = ev.target.value; lembrar('categoria', categoria); desenhar(); } },
+      [['tudo', 'Sirtec e pessoal'], ['sirtec', 'Sirtec'], ['pessoal', 'Pessoal']].map(([valor, texto]) => el('option', { value: valor }, texto)));
+    campo.value = categoria;
+    return campo;
+  }
   const itemDe = (t, data) => ({ t, dia: data, hora: t.hora || null, feita: false, soPrazo: false, adiada: R.situacao(t, hoje).adiada });
   const porData = (a, b) => (a.dia + (a.hora || '99') < b.dia + (b.hora || '99') ? -1 : 1);
   function nomeDoDia(data) {
@@ -388,8 +328,9 @@
   }
 
   function telaTarefas() {
+    if (recorrentes) return telaRecorrentes();
     const listas = Dados.listas();
-    const deHoje = R.tarefasDoDia(listas, hoje, hoje).filter(daCategoria);
+    const deHoje = R.tarefasDoDia(listas, hoje, hoje).filter((i) => i.t.tipo === 'pontual').filter(daCategoria);
     const com = { hora: true, categoria: true };
     const depois = listas.tarefas.filter((t) => t.tipo === 'pontual' && !t.concluidaEm && t.data > hoje).filter(daCategoria).map((t) => itemDe(t, t.data)).sort(porData);
     const dias = [...new Set(depois.map((i) => i.dia))];
@@ -401,23 +342,20 @@
   }
 
   function telaRecorrentes() {
-    const { tarefas, reunioes, feitas } = Dados.listas();
-    const lista = tarefas.concat(reunioes).filter(R.repete).filter(daCategoria)
-      .sort((a, b) => (a.hora || '99').localeCompare(b.hora || '99') || a.titulo.localeCompare(b.titulo));
-    if (!lista.length) return vazio('Nada se repete ainda', 'Numa tarefa ou reunião, escolha Repete.');
+    const { tarefas, feitas } = Dados.listas();
+    const lista = tarefas.filter(R.repete).filter(daCategoria).sort((a, b) => (a.hora || '99').localeCompare(b.hora || '99') || a.titulo.localeCompare(b.titulo));
+    if (!lista.length) return vazio('Nenhuma tarefa recorrente', 'Numa tarefa, escolha Repete.');
     return el('div', { class: 'rolagem paginas', 'data-chave': 'recorrentes' }, el('ul', { class: 'lista' }, lista.map((t) => {
-      const ultimas = t.k === 'reuniao' ? [] : R.ultimasOcorrencias(t, feitas, hoje, 7);
       const textos = [t.hora ? `${repeticao(t)} às ${t.hora}` : repeticao(t), nomeDe(t), CATEGORIA[t.categoria]].filter(Boolean);
-      return el('li', { class: 'linha recorrente' },
-        t.k === 'reuniao' ? el('span', { class: 'quadrado' }) : el('span', { class: `bolinha ${t.importancia}` }),
+      return el('li', { class: 'linha recorrente' }, el('span', { class: `bolinha ${t.importancia}` }),
         el('button', { class: 'corpo', 'data-foco': `r|${t.id}`, onclick: () => abrirFicha(t) },
           el('span', { class: 'titulo' }, t.titulo), el('span', { class: 'marcas' }, maiuscula(textos.join(', ')))),
-        ultimas.length ? el('ul', { class: 'historico', 'aria-label': 'Últimas vezes' }, ultimas.map((o) => {
+        el('ul', { class: 'historico', 'aria-label': 'Últimas vezes' }, R.ultimasOcorrencias(t, feitas, hoje, 7).map((o) => {
           const curta = partes(o.dia).curta;
           const estado = o.feita ? 'feita' : o.dia === hoje ? 'falta fazer hoje' : 'não feita';
           return el('li', { class: o.feita ? 'sim' : o.dia === hoje ? 'falta' : 'nao', title: `${curta}: ${estado}`, 'aria-label': `${curta}: ${estado}` },
             el('b', null, o.feita ? icone('visto') : o.dia === hoje ? null : icone('fechar')), t.frequencia === 'mensal' ? curta : String(Number(o.dia.slice(8))));
-        })) : null);
+        })));
     })));
   }
 
@@ -468,11 +406,9 @@
 
   // ---- desenhar ----
   let desenhado = null; // o que está na tela: sem mudança, não refaz (a sincronização passa por aqui a cada minuto)
-  let irParaAgora = false;
+  let doComeco = false; // vai para o alto da tela em vez de manter a rolagem
   function desenhar() {
-    const virou = R.dataDe(Date.now());
-    if (dia === hoje) dia = virou; // quem estava em hoje continua em hoje depois da meia-noite
-    hoje = virou;
+    hoje = R.dataDe(Date.now());
     $('#entrada').hidden = Dados.dentro;
     $('#app').hidden = !Dados.dentro;
     if (!Dados.dentro) { desenhado = null; mostrarEntrada(); return; }
@@ -483,70 +419,80 @@
     $('#sincronia').textContent = problema ? textoSincronia() : '';
     if ($('#ajustes').open) desenharAjustes();
 
+    if (grande.matches && tela === 'semana') tela = 'agora'; // no computador a semana fica embaixo de Agora
     const { tarefas, reunioes, pessoas, feitas } = Dados.listas();
-    const novo = JSON.stringify([tela, visao, dia, categoria, escondidos, soltasAbertas, pessoaAberta, grande.matches, Dados.permissoes, R.horaDe(Date.now()), hoje, tarefas, reunioes, pessoas, [...feitas]]);
-    if (novo === desenhado && !irParaAgora) return;
+    const novo = JSON.stringify([tela, semanaDe(diaDaSemana)[0], diaAberto, soReunioes, recorrentes, categoria, pessoaAberta, grande.matches, Dados.permissoes, R.horaDe(Date.now()), hoje, tarefas, reunioes, pessoas, [...feitas]]);
+    if (novo === desenhado && !doComeco) return;
     desenhado = novo;
 
     const foco = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.foco : null;
     const alturas = {};
     $$('[data-chave]').forEach((n) => { alturas[n.dataset.chave] = n.scrollTop; });
 
+    const p = partes(hoje);
+    const barra = (nome, ...resto) => el('div', { class: 'barra' }, el('h1', { class: 'nome' }, nome), resto);
     const TELAS = {
-      agenda: () => [topoAgenda(), [faltaLiberar(), visao === 'dia' ? agendaDoDia() : grande.matches ? semanaNoComputador() : semanaNoCelular()]],
-      tarefas: () => [topoSimples('Tarefas', filtro()), telaTarefas()],
-      recorrentes: () => [topoSimples('Recorrentes', filtro()), telaRecorrentes()],
-      responsaveis: () => [topoSimples('Responsáveis', el('button', { class: 'cadastrar', 'data-foco': 'cadastrar', onclick: () => abrirPessoa(null) }, icone('mais'), 'Cadastrar responsável')), telaResponsaveis()],
+      agora: () => [grande.matches ? null : el('div', { class: 'barra' }, el('h1', { class: 'nome data' }, `${maiuscula(p.semana.replace('-feira', ''))}, ${p.dia} de ${p.mes}`), botaoAjustes()), telaAgora()],
+      semana: () => [cabecaDaSemana('h1'), semanaNoCelular()],
+      tarefas: () => [[barra('Tarefas', escolherCategoria()), alternar('Tipo', [[false, 'Pontuais'], [true, 'Recorrentes']], recorrentes, (v) => { recorrentes = v; })], telaTarefas()],
+      responsaveis: () => [[barra('Responsáveis'), el('button', { class: 'cadastrar', 'data-foco': 'cadastrar', onclick: () => abrirPessoa(null) }, icone('mais'), 'Cadastrar responsável')], telaResponsaveis()],
     };
     const [topo, corpo] = TELAS[tela]();
     trocar($('#topo'), topo);
+    $('#topo').hidden = !topo;
     trocar($('#corpo'), corpo);
     $('#app').dataset.tela = tela;
-    $('#nova').hidden = tela === 'responsaveis';
-    encolherSoltas();
 
     $$('[data-chave]').forEach((n) => {
-      const altura = irParaAgora ? null : alturas[n.dataset.chave];
-      n.scrollTop = altura == null ? Number(n.dataset.abre || 0) : altura;
+      const antes = doComeco ? null : alturas[n.dataset.chave];
+      const deHoje = $('.dia.e-hoje', n);
+      if (antes != null) n.scrollTop = antes;
+      else if (tela === 'semana' && deHoje) n.scrollTop = deHoje.offsetTop - n.offsetTop - 8; // a semana abre em hoje
     });
-    irParaAgora = false;
+    doComeco = false;
     if (foco) {
       const no = $$('[data-foco]').find((n) => n.dataset.foco === foco);
       if (no) no.focus({ preventScroll: true });
     }
-    $$('.abas button').forEach((b) => (b.dataset.tela === tela ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
-    $('#mostrar').hidden = tela !== 'agenda';
-    $$('#mostrar input').forEach((c) => { c.checked = !escondidos.includes(c.value); });
+    $$('.abas [data-tela]').forEach((b) => (b.dataset.tela === tela ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   }
 
   // ---- ficha: tarefa ou reunião ----
   let editando = null; // registro aberto, ou null quando é novo
   let duracao = 30; // da reunião, em minutos: mudar o começo leva o fim junto
   let horaPosta = false; // o horário foi preenchido pelo app, não pela pessoa
-  const escolhido = (nome) => { const n = $(`#ficha [name=${nome}]:checked`); return n && n.value; };
-  const escolher = (nome, valor) => { $(`#ficha [name=${nome}][value=${valor}]`).checked = true; };
-  const ehReuniao = () => escolhido('tipo') === 'reuniao';
+  const marcado = (nome) => { const n = $(`#ficha [name=${nome}]:checked`); return n && n.value; };
+  const marcarOpcao = (nome, valor) => { $(`#ficha [name=${nome}][value=${valor}]`).checked = true; };
+  const ehReuniao = () => marcado('tipo') === 'reuniao';
+  const mostrarSe = (seletor, sim) => { $(seletor).hidden = !sim; };
 
   function ajustarFicha() {
     const reuniao = ehReuniao();
-    const frequencia = escolhido('frequencia');
+    const frequencia = $('#f-frequencia').value;
+    const link = reuniao && R.lerLink($('#f-link').value);
     $$('#ficha [data-so]').forEach((n) => { n.hidden = (n.dataset.so === 'reuniao') !== reuniao; });
     $$('#ficha [data-frequencia]').forEach((n) => { n.hidden = n.dataset.frequencia !== frequencia; });
-    $('#campo-prazo').hidden = reuniao || frequencia !== 'nao';
-    $('#campo-pessoa').hidden = $('#f-responsavel').value !== 'novo';
-    $('#ficha .quando').classList.toggle('tres', reuniao);
-    $('#f-data-nome').textContent = frequencia === 'nao' ? 'Dia' : 'A partir de';
+    mostrarSe('#campo-local', reuniao && (!$('#f-link').value.trim() || $('#f-local').value));
+    mostrarSe('#campo-prazo', !reuniao && frequencia === 'nao');
+    mostrarSe('#campo-pessoa', !reuniao && $('#f-responsavel').value === 'novo');
+    mostrarSe('#campo-data', marcado('quando') === 'outro');
+    $('#ficha .horarios').classList.toggle('dois', reuniao);
+    $('#f-quando-nome').textContent = frequencia === 'nao' ? 'Quando' : 'A partir de';
     $('#f-hora-nome').textContent = reuniao ? 'Começa' : 'Horário (opcional)';
-    const nome = reuniao ? 'Nome da reunião' : 'O que precisa ser feito';
-    $('#f-titulo').placeholder = nome;
-    $('#f-titulo-nome').textContent = nome;
+    $('#f-titulo-nome').textContent = reuniao ? 'Nome' : 'Tarefa';
+    $('#f-importancia').parentNode.className = `linha-opcao ${$('#f-importancia').value}`;
     $('#ficha-salvar').textContent = reuniao ? 'Salvar reunião' : 'Salvar tarefa';
     $('#ficha-excluir').textContent = reuniao ? 'Excluir reunião' : 'Excluir tarefa';
+    $('#f-link-ajuda').textContent = link ? `${R.servicoDoLink(link)}. O botão Entrar abre direto.` : 'Sem link? Deixe vazio e escreva o local.';
 
     const hora = $('#f-hora').value || (!reuniao && frequencia === 'nao' ? $('#f-prazo-hora').value : '');
-    const verbo = escolhido('importancia') === 'alta' ? 'toca como despertador' : 'avisa';
+    const verbo = $('#f-importancia').value === 'alta' ? 'Toca como despertador' : 'Avisa';
     $('#ficha-avisos').textContent = !hora ? (reuniao ? '' : 'Sem horário, não tem alarme.')
-      : `O celular ${verbo} às ${antes(hora, 15)} e às ${antes(hora, 5)}${reuniao && R.lerLink($('#f-link').value) ? ', com o botão Entrar' : ''}.`;
+      : `${verbo} às ${antes(hora, 15)} e às ${antes(hora, 5)}${link ? ', com o botão Entrar' : ''}.`;
+  }
+  function escolherDia(data) { // Hoje, Amanhã ou Outro dia
+    $('#f-data').value = data;
+    marcarOpcao('quando', data === hoje ? 'hoje' : data === R.somarDias(hoje, 1) ? 'amanha' : 'outro');
   }
 
   function preencherResponsaveis(id) {
@@ -561,12 +507,7 @@
     const fechar = (acao) => () => { $('#ficha').close(); acao(); };
     if (t.k === 'reuniao') {
       const link = R.lerLink(t.link);
-      return link ? [botaoEntrar(t, data || hoje), el('button', { type: 'button', onclick: async () => {
-        let deu = true;
-        try { await Dados.copiar(link); } catch (e) { deu = false; }
-        $('#ficha').close();
-        recado(deu ? 'Link copiado' : 'O navegador não deixou copiar o link');
-      } }, 'Copiar link')] : [];
+      return link ? [botaoEntrar(t, data || hoje), el('button', { type: 'button', onclick: () => copiarLink(t) }, 'Copiar link')] : [];
     }
     const feita = t.tipo === 'pontual' ? !!t.concluidaEm : !!data && Dados.listas().feitas.has(R.idFeita(t.id, data));
     return [
@@ -578,22 +519,22 @@
   function abrirFicha(t, data, tipoNovo) {
     editando = t || null;
     const novo = !t;
-    const base = t || { k: tipoNovo || 'tarefa', importancia: 'media', categoria: tela !== 'agenda' && categoria !== 'tudo' ? categoria : lembrar('ultima-categoria') || 'sirtec' };
+    const base = t || { k: tipoNovo || 'tarefa', importancia: 'media', categoria: tela === 'tarefas' && categoria !== 'tudo' ? categoria : lembrar('ultima-categoria') || 'sirtec' };
     $('#ficha-nome').textContent = novo ? '' : base.k === 'reuniao' ? 'Reunião' : 'Tarefa';
     $('#ficha-nome').hidden = novo;
     $('#campo-tipo').hidden = !novo;
     trocar($('#ficha-atalhos'), novo ? [] : atalhos(t, data));
     $('#ficha-atalhos').hidden = !$('#ficha-atalhos').firstChild;
-    escolher('tipo', base.k);
+    marcarOpcao('tipo', base.k);
     $('#f-titulo').value = base.titulo || '';
     $('#f-link').value = base.link || '';
     $('#f-local').value = base.local || '';
     preencherResponsaveis(base.responsavel);
-    escolher('importancia', base.importancia);
-    escolher('categoria', base.categoria);
-    escolher('frequencia', base.frequencia || 'nao');
-    const diaNovo = tela === 'agenda' && dia > hoje ? dia : hoje;
-    $('#f-data').value = novo ? diaNovo : t.k === 'tarefa' && t.tipo === 'pontual' ? R.situacao(t, hoje).data : t.data;
+    $('#f-importancia').value = base.importancia;
+    $('#f-categoria').value = base.categoria;
+    $('#f-frequencia').value = base.frequencia || 'nao';
+    const diaNovo = tela === 'semana' && diaAberto > hoje ? diaAberto : hoje;
+    escolherDia(novo ? diaNovo : t.k === 'tarefa' && t.tipo === 'pontual' ? R.situacao(t, hoje).data : t.data);
     $$('#ficha [name=dia]').forEach((c) => { c.checked = (base.diasSemana || [R.diaDaSemana($('#f-data').value)]).includes(Number(c.value)); });
     $('#f-dia-mes').value = base.diaMes || Number($('#f-data').value.slice(8));
     $('#f-hora').value = base.hora || '';
@@ -634,7 +575,7 @@
   }
 
   function lerRepeticao(erro) {
-    const frequencia = escolhido('frequencia');
+    const frequencia = $('#f-frequencia').value;
     if (frequencia === 'nao') return { frequencia: null, diasSemana: null, diaMes: null };
     const diasSemana = $$('#ficha [name=dia]:checked').map((c) => Number(c.value));
     const diaMes = Number($('#f-dia-mes').value);
@@ -696,7 +637,7 @@
     const rep = lerRepeticao(erro);
     if (!rep) return;
     const d = Object.assign(editando ? dadosDe(editando) : { k: reuniao ? 'reuniao' : 'tarefa', criadaEm: Date.now() },
-      { titulo, importancia: escolhido('importancia'), categoria: escolhido('categoria') });
+      { titulo, importancia: $('#f-importancia').value, categoria: $('#f-categoria').value });
     if (!(reuniao ? lerReuniao : lerTarefa)(d, rep, data, erro)) return;
 
     const id = editando ? editando.id : novoId();
@@ -716,7 +657,7 @@
     }
     lembrar('ultima-categoria', d.categoria);
     $('#ficha').close();
-    if (!editando && tela === 'agenda') dia = d.data;
+    if (!editando && tela === 'semana' && d.data !== hoje) { diaDaSemana = d.data; diaAberto = d.data; }
     Dados.gravar(mudancas);
     recado(textoSalvo(id, reuniao ? 'Reunião salva' : 'Tarefa salva'));
   }
@@ -824,7 +765,9 @@
   }
   function excluirPessoa() {
     $('#pessoa').close();
-    Dados.gravar([{ id: pessoaEditada.id, dados: Object.assign(dadosDe(pessoaEditada), { excluida: true }) }]);
+    const dele = Dados.listas().tarefas.filter((t) => t.responsavel === pessoaEditada.id);
+    Dados.gravar([{ id: pessoaEditada.id, dados: Object.assign(dadosDe(pessoaEditada), { excluida: true }) },
+      ...dele.map((t) => ({ id: t.id, dados: Object.assign(dadosDe(t), { responsavel: null }) }))]);
     recado(`${pessoaEditada.nome} excluído`);
   }
 
@@ -965,24 +908,20 @@
   }
 
   // ---- ligar tudo ----
-  $$('.abas button').forEach((b) => b.addEventListener('click', () => {
-    if (tela === 'agenda' && b.dataset.tela === 'agenda') { dia = hoje; irParaAgora = true; }
+  $$('.abas [data-tela]').forEach((b) => b.addEventListener('click', () => {
+    if (tela === b.dataset.tela) { diaDaSemana = hoje; diaAberto = null; doComeco = true; }
     tela = b.dataset.tela;
     desenhar();
   }));
   $$('[data-nova]').forEach((b) => b.addEventListener('click', () => abrirFicha(null, null, b.dataset.nova)));
   $$('[data-fecha]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
   $('[data-ajustes]').addEventListener('click', abrirAjustes);
-  $('#mostrar').addEventListener('change', () => {
-    escondidos = $$('#mostrar input').filter((c) => !c.checked).map((c) => c.value);
-    lembrar('escondidos', escondidos.join(','));
-    desenhar();
-  });
   grande.addEventListener('change', desenhar);
 
   $('#form-ficha').addEventListener('submit', salvarFicha);
   $('#form-ficha').addEventListener('input', (ev) => {
     if (ev.target.name === 'tipo') sugerirHorario();
+    if (ev.target.name === 'quando' && ev.target.value !== 'outro') $('#f-data').value = ev.target.value === 'hoje' ? hoje : R.somarDias(hoje, 1);
     if (ev.target.id === 'f-titulo') crescerTitulo();
     if (ev.target.id === 'f-hora') {
       horaPosta = false;
@@ -1018,24 +957,24 @@
   $('#form-entrada').addEventListener('submit', abrirAcesso);
   $('#entrada-mostrar').addEventListener('change', (ev) => { $('#entrada-senha').type = ev.target.checked ? 'text' : 'password'; });
 
-  // Arrastar para o lado muda o dia; na tira de dias e na visão da semana, muda a semana.
+  // Na semana do celular, arrastar para o lado troca de semana.
   let toque = null;
   $('#conteudo').addEventListener('touchstart', (ev) => {
-    toque = ev.touches.length === 1 && tela === 'agenda' && !grande.matches ? { x: ev.touches[0].clientX, y: ev.touches[0].clientY, naTira: !!ev.target.closest('#topo') } : null;
+    toque = ev.touches.length === 1 && tela === 'semana' ? { x: ev.touches[0].clientX, y: ev.touches[0].clientY } : null;
   }, { passive: true });
   $('#conteudo').addEventListener('touchend', (ev) => {
     if (!toque) return;
     const x = ev.changedTouches[0].clientX - toque.x;
     const y = ev.changedTouches[0].clientY - toque.y;
-    if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) irPara(R.somarDias(dia, (x < 0 ? 1 : -1) * (toque.naTira || visao === 'semana' ? 7 : 1)));
+    if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) mudarSemana(R.somarDias(diaDaSemana, x < 0 ? 7 : -7));
     toque = null;
   });
 
-  // Botão voltar do Android: fecha o que está aberto ou volta para a agenda de hoje; senão, sai do app.
+  // Botão voltar do Android: fecha o que está aberto ou volta para Agora; senão, sai do app.
   window.voltar = () => {
     const aberta = $('dialog[open]');
     if (aberta) { aberta.close(); return true; }
-    if (Dados.dentro && (tela !== 'agenda' || dia !== hoje)) { tela = 'agenda'; irPara(hoje); return true; }
+    if (Dados.dentro && tela !== 'agora') { tela = 'agora'; desenhar(); return true; }
     return false;
   };
 

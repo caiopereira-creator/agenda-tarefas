@@ -67,9 +67,9 @@ async function naTela(js) {
   if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'erro na tela');
   return r.result.result.value;
 }
-const AJUDA = `const $=(s)=>document.querySelector(s); const poe=(s,v)=>{$(s).value=v;}; const marca=(n,v)=>{const e=$('#ficha [name='+n+'][value="'+v+'"]'); e.checked=true; e.dispatchEvent(new Event('change',{bubbles:true}));};`;
-const nova = (t) => naTela(`(()=>{${AJUDA} $('#nova').click(); marca('tipo','${t.tipo || 'tarefa'}'); poe('#f-titulo', ${JSON.stringify(t.titulo)}); marca('importancia','${t.imp}'); marca('categoria','${t.cat || 'sirtec'}');
-  marca('frequencia','${t.freq || 'nao'}'); poe('#f-hora','${t.hora || ''}'); poe('#f-fim','${t.fim || ''}'); poe('#f-link','${t.link || ''}'); poe('#f-prazo-data','${t.pd || ''}'); poe('#f-prazo-hora','${t.ph || ''}');
+const AJUDA = `const $=(s)=>document.querySelector(s); const poe=(s,v)=>{$(s).value=v; $(s).dispatchEvent(new Event('input',{bubbles:true}));};`;
+const nova = (t) => naTela(`(()=>{${AJUDA} $('#nova').click(); $('#ficha [name=tipo][value=${t.tipo || 'tarefa'}]').click(); poe('#f-titulo', ${JSON.stringify(t.titulo)}); poe('#f-importancia','${t.imp}'); poe('#f-categoria','${t.cat || 'sirtec'}');
+  poe('#f-frequencia','${t.freq || 'nao'}'); poe('#f-hora','${t.hora || ''}'); poe('#f-fim','${t.fim || ''}'); poe('#f-link','${t.link || ''}'); poe('#f-prazo-data','${t.pd || ''}'); poe('#f-prazo-hora','${t.ph || ''}');
   ${t.quem ? `const quem=[...$('#f-responsavel').options].find((o)=>o.text==='${t.quem}'); poe('#f-responsavel', quem ? quem.value : 'novo'); poe('#f-pessoa','${t.quem}');` : ''} $('#ficha-salvar').click(); return $('#ficha').open ? $('#ficha-erro').textContent : $('#recado').textContent;})()`);
 const tela = (nome) => naTela(`document.querySelector('[data-tela=${nome}]').click()`);
 const xmlDaTela = () => { tenta(() => sh('uiautomator dump /sdcard/tela.xml')); return tenta(() => sh('cat /sdcard/tela.xml'), ''); };
@@ -98,7 +98,7 @@ await passo('anota as tarefas e marca o alarme', async () => {
   await nova({ titulo: 'Conferir EPI da equipe nova', imp: 'media' });
   await nova({ titulo: 'Comprar água', imp: 'baixa', cat: 'pessoal', hora: '09:30' });
   const recado = await nova({ titulo: 'Ligar para o supervisor de Itaberaba', imp: 'alta', hora: '09:00', pd: '2026-12-24', ph: '16:00', quem: 'João Batista' });
-  await dorme(1); foto('hoje'); await naTela(`document.querySelector('[data-foco="a|Visão|semana"]').click()`); await dorme(1); foto('semana'); await naTela(`document.querySelector('[data-foco="a|Visão|dia"]').click()`); await tela('responsaveis'); await dorme(1); foto('responsaveis'); await tela('agenda');
+  await dorme(1); foto('hoje'); await tela('semana'); await dorme(1); foto('semana'); await tela('responsaveis'); await dorme(1); foto('responsaveis'); await tela('agora');
   confere(recado === 'Tarefa salva. Toca hoje às 08:45', recado);
   const p = proximoAlarme(); confere(!p || p.endsWith('08:45:00'), `próximo alarme às ${p}`); return `próximo alarme ${p}`;
 });

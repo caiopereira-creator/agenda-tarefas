@@ -136,13 +136,15 @@ test('reunião que se repete: avisa em cada dia e para no dia em que já entrou'
   assert.equal(R.agendaDoDia(e, '2027-01-02', '2026-12-28').length, 0); // sábado
 });
 
-test('blocos sobrepostos dividem a largura', () => {
-  const b = [{ topo: 0, altura: 60 }, { topo: 30, altura: 60 }, { topo: 70, altura: 30 }, { topo: 200, altura: 50 }];
-  R.encaixar(b);
-  assert.deepEqual(b.map((x) => [x.coluna, x.colunas, x.largura]), [[0, 2, 1], [1, 2, 1], [0, 2, 1], [0, 1, 1]]);
-  const c = [{ topo: 0, altura: 100 }, { topo: 0, altura: 40 }, { topo: 20, altura: 100 }, { topo: 110, altura: 30 }];
-  R.encaixar(c); // o último só divide com o terceiro: ocupa as duas primeiras colunas
-  assert.deepEqual(c.map((x) => [x.coluna, x.colunas, x.largura]), [[0, 3, 1], [1, 3, 1], [2, 3, 1], [0, 3, 2]]);
+test('tela Agora: cada item num lugar só', () => {
+  const hoje = '2026-12-28';
+  const e = { reunioes: [reuniao({ id: 'cedo' }), reuniao({ id: 'curso', hora: '09:00', fim: '10:00' }), reuniao({ id: 'tarde', hora: '14:00', fim: '15:00' })], feitas: new Set(),
+    tarefas: [pontual({ id: 'atrasou', data: hoje, hora: '08:30' }), pontual({ id: 'joao', data: hoje, hora: '16:00', responsavel: 'j' }), pontual({ id: 'venceu', data: hoje, prazoData: '2026-12-27' }),
+      pontual({ id: 'prazoLonge', data: hoje, prazoData: '2027-01-20' }), pontual({ id: 'feita', data: hoje, concluidaEm: em(hoje, '08:00') }), recorrente({ id: 'rotina', data: '2026-12-01', frequencia: 'diaria', hora: '17:00' })] };
+  const ver = (hora) => { const s = R.separarDia(R.agendaDoDia(e, hoje, hoje), hora, hoje); return { ...Object.fromEntries(['cobrar', 'passou', 'depois', 'semHora', 'feitas'].map((c) => [c, s[c].map((i) => i.t.id)])), foco: s.foco && s.foco.t.id }; };
+  assert.deepEqual(ver('09:20'), { foco: 'curso', cobrar: ['joao', 'venceu'], passou: ['atrasou'], depois: ['tarde', 'rotina'], semHora: ['prazoLonge'], feitas: ['feita'] });
+  assert.equal(ver('10:00').foco, 'tarde'); // a que acabou sai da tela
+  assert.deepEqual([ver('16:00').foco, ver('17:01').foco], ['joao', null]);
 });
 
 test('tarefas em aberto por responsável', () => {
