@@ -55,8 +55,8 @@ const alarmeNaTela = () => espera(() => naFrente().includes('AlarmeActivity') &&
 const proximoAlarme = () => { const m = sh('dumpsys alarm').match(new RegExp(`(?:RTC_WAKEUP|RTC|ELAPSED\\w*) #?\\d*:? ?Alarm\\{[^}]*${PACOTE}\\}[\\s\\S]{0,600}?origWhen=(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)`)); return m && m[1]; };
 async function tocar(texto, qual = 0) { // toca num botão nativo pelo texto
   const achados = await espera(() => {
-    tenta(() => sh('uiautomator dump /sdcard/tela.xml'));
-    const l = [...sh('cat /sdcard/tela.xml').matchAll(/<node [^>]*?text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].filter((m) => m[1].toLowerCase() === texto.toLowerCase());
+    tenta(() => sh('uiautomator dump /data/local/tmp/tela.xml'));
+    const l = [...sh('cat /data/local/tmp/tela.xml').matchAll(/<node [^>]*?text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].filter((m) => m[1].toLowerCase() === texto.toLowerCase());
     return l.length > qual ? l : null;
   }, 25, `achar o botão "${texto}"`);
   const [x1, y1, x2, y2] = achados[qual].slice(2).map(Number);
@@ -81,7 +81,7 @@ const nova = (t) => naTela(`(()=>{${AJUDA} $('#nova').click(); $('#ficha [name=t
   poe('#f-frequencia','${t.freq || 'nao'}'); poe('#f-hora','${t.hora || ''}'); poe('#f-fim','${t.fim || ''}'); poe('#f-link','${t.link || ''}'); poe('#f-prazo-data','${t.pd || ''}'); poe('#f-prazo-hora','${t.ph || ''}');
   ${t.quem ? `const quem=[...$('#f-responsavel').options].find((o)=>o.text==='${t.quem}'); poe('#f-responsavel', quem ? quem.value : 'novo'); poe('#f-pessoa','${t.quem}');` : ''} $('#ficha-salvar').click(); return $('#ficha').open ? $('#ficha-erro').textContent : $('#recado').textContent;})()`);
 const tela = (nome) => naTela(`document.querySelector('.abas [data-tela=${nome}]').click()`);
-const xmlDaTela = () => { tenta(() => sh('uiautomator dump /sdcard/tela.xml')); return tenta(() => sh('cat /sdcard/tela.xml'), ''); };
+const xmlDaTela = () => { tenta(() => sh('uiautomator dump /data/local/tmp/tela.xml')); return tenta(() => sh('cat /data/local/tmp/tela.xml'), ''); };
 const despertador = () => sh('dumpsys audio').split('\n').some((l) => /USAGE_ALARM/.test(l) && /state:started/.test(l));
 const toca = async (oque) => {
   if (await espera(despertador, 10, 'tocar').catch(() => false)) return;
