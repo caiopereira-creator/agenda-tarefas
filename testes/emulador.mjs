@@ -81,9 +81,8 @@ const toca = async (oque) => {
 };
 const paraDeTocar = (segundos, oque) => espera(() => !despertador(), segundos, `o som parar ${oque}`);
 const volume = (v) => { // o de alarme; sem número, só lê
-  const como = `--stream 4 ${v == null ? '--get' : `--set ${v}`}`;
-  const r = [`cmd media_session volume ${como}`, `media volume ${como}`].map((c) => tenta(() => sh(c), '')).find((x) => /volume is \d/.test(x) || v != null) || '';
-  return Number((r.match(/volume is (\d+)/) || [])[1]);
+  if (v != null) tenta(() => sh(`cmd media_session volume --stream 4 --set ${v}`)) ?? tenta(() => sh(`media volume --stream 4 --set ${v}`));
+  return Number((sh('dumpsys audio').match(/- STREAM_ALARM:[\s\S]*?(?:streamVolume|speaker\)):\s*(\d+)/) || [])[1]);
 };
 const abrirApp = async () => { sh(`am start -W -n ${PACOTE}/.PrincipalActivity`); await espera(() => naTela('document.readyState==="complete"'), 40, 'o app abrir'); };
 const banco = async (f, corpo) => (await fetch(BANCO + f, { method: 'POST', body: JSON.stringify(corpo) })).json();
@@ -91,12 +90,12 @@ const banco = async (f, corpo) => (await fetch(BANCO + f, { method: 'POST', body
 // ================= roteiro =================
 anota(`Android ${sh('getprop ro.build.version.release')} (API ${sh('getprop ro.build.version.sdk')}), WebView ${(tenta(() => sh('dumpsys webviewupdate'), '').match(/Current WebView package.*?, ([\d.]+)/) || [])[1]}`);
 const API = Number(sh('getprop ro.build.version.sdk'));
-adb('root'); await dorme(2); adb('wait-for-device');
+await espera(() => { adb('root'); return true; }, 60, 'adb root'); await dorme(2); adb('wait-for-device');
 sh('settings put global auto_time 0'); sh('settings put global auto_time_zone 0'); sh('setprop persist.sys.timezone America/Bahia'); tenta(() => sh('cmd alarm set-timezone America/Bahia')); sh('settings put system time_12_24 24'); sh('settings put system screen_off_timeout 600000');
 sh('settings put global hide_error_dialogs 1'); // o emulador às vezes trava o próprio launcher e a janela dele cobre o app
 tenta(() => sh('cmd statusbar collapse')); await relogio('2026-12-24 08:30:00');
 
-await passo('instala', () => { adb('install', '-r', '-g', APK); });
+await passo('instala', () => { adb('install', '-r', '-g', APK); sh(`appops set ${PACOTE} SYSTEM_ALERT_WINDOW deny`); }); // o -g libera até sobrepor, que na vida real começa desligada
 await passo('cria o acesso e entra', async () => {
   await abrirApp();
   await espera(() => naTela(`document.querySelector('#entrada-enviar').textContent==='Criar acesso'`), 20, 'botão Criar acesso'); await dorme(1); foto('entrada');
