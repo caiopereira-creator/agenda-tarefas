@@ -102,13 +102,15 @@ const Dados = (() => {
     }).catch(() => { /* sem o aviso, o celular busca na próxima vez */ });
   }
 
-  async function sincronizar() {
+  // quieto = true é a conferida de poucos em poucos segundos: só mexe na tela e no que está guardado se algo mudou.
+  async function sincronizar(quieto) {
     if (nativo) return nativo.sincronizar();
     if (!estado.token) return;
-    if (rodando) { repetir = true; return; }
+    if (rodando) { if (quieto !== true) repetir = true; return; }
     rodando = true;
-    situacao = 'sincronizando';
-    avisar();
+    const antes = situacao;
+    let mudou = quieto !== true;
+    if (mudou) { situacao = 'sincronizando'; avisar(); }
     try {
       do {
         repetir = false;
@@ -119,7 +121,9 @@ const Dados = (() => {
         if (estado.token !== token) break; // saiu da conta enquanto esperava
         if (r.erro === 'sessao_invalida') { alterar((e) => { e.token = null; }); break; }
         if (r.erro) throw new Error('servidor');
-        alterar((e) => {
+        if (enviar.length || r.registros.length) mudou = true;
+        if (!mudou) estado.ultimaSync = Date.now();
+        else alterar((e) => {
           for (const x of enviar) {
             const local = e.registros[x.id];
             if (local && local.em === x.em) delete local.sujo;
@@ -140,7 +144,7 @@ const Dados = (() => {
       situacao = e.message === 'sem_internet' ? 'sem_internet' : 'erro';
     }
     rodando = false;
-    avisar();
+    if (mudou || situacao !== antes) avisar();
   }
 
   // ---- o que a tela usa ----
@@ -213,13 +217,21 @@ const Dados = (() => {
       // O Android chama quando algo muda por fora da tela: sincronização, botão da notificação, permissão.
       window.mudouNoAndroid = () => { estado = ler(); avisar(); };
       estado = ler();
+      // Se o computador não consegue chamar este celular, com o app aberto ele mesmo confere.
+      setInterval(() => { if (!document.hidden && estado.dentro && estado.chamado !== 'ok') nativo.sincronizar(); }, 10000);
       return;
     }
     estado = ler();
     window.addEventListener('storage', (ev) => { if (ev.key === CHAVE) { estado = ler(); avisar(); } });
     window.addEventListener('online', sincronizar);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
-    setInterval(sincronizar, 60000); // também com a aba escondida: ela avisa do que foi anotado no celular
+    // O que muda no celular aparece aqui em até 3 segundos. Com a aba escondida, em 1 minuto: ela também avisa do que foi anotado lá.
+    let ultima = Date.now();
+    setInterval(() => {
+      if (Date.now() - ultima < (document.hidden ? 59000 : situacao === 'parado' ? 0 : 14000)) return;
+      ultima = Date.now();
+      sincronizar(true);
+    }, 3000);
     sincronizar();
   }
 

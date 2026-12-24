@@ -29,6 +29,7 @@ Agenda de tarefas e reuniões, em webapp e APK Android, com tudo igual nos dois.
 - **Toques**: reunião e tarefa importante tocam por 1 minuto, cada uma com o som escolhido em Ajustes, na lista de sons do celular. Sem escolha, a reunião usa o sino do app (`web/sons/`) e a tarefa importante, o som de alarme do celular. As outras tarefas fazem uma vez o som de notificação. Se chegam juntas, vale o som da reunião; depois, o da importante.
 - O alarme sai no volume de alarme e abre a tela dele. Com o celular em uso, a tela só abre com "Sobrepor a outros apps" liberado; sem isso, fica o aviso no topo, tocando do mesmo jeito.
 - No computador, com a página aberta, tocam os sons do app por 20 segundos, e a notificação de reunião ou tarefa importante fica na tela até alguém responder. Em Ajustes dá para deixar sem som ou desligar.
+- O que muda no celular aparece no computador em até 3 segundos, sem atualizar a página: aberta e à vista, ela confere de 3 em 3 segundos; escondida, de minuto em minuto.
 - O que muda no computador chega no celular em segundos, com o app fechado: a função `tarefas-avisar` chama o celular pelo serviço de avisos do Google, e pelo aviso não passa nenhuma tarefa. Sem ele, o celular busca a cada 15 minutos. Aviso que venceu no caminho toca assim que chega, até 10 minutos depois do horário.
 - Xiaomi, Redmi e POCO têm travas próprias (tela de bloqueio, segundo plano e início automático). O app pede cada uma na tela Dia, e em Ajustes dá para testar o alarme.
 - Se os dois aparelhos mudam a mesma tarefa, fica a mudança mais recente.
