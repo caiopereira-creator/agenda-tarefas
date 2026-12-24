@@ -1,0 +1,120 @@
+// Rode com: node --test testes/*.test.js
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const R = require('../web/regras.js');
+
+const MIN = 60000;
+const em = (data, hora) => R.instante(data, hora);
+const pontual = (extra) => ({ id: 'p', tipo: 'pontual', titulo: 'x', importancia: 'alta', data: '2026-12-24', hora: null, adiada: 0, em: 0, ...extra });
+const recorrente = (extra) => ({ id: 'r', tipo: 'recorrente', titulo: 'x', importancia: 'media', data: '2026-12-01', hora: null, em: 0, ...extra });
+const estado = (tarefas, feitas = []) => ({ tarefas, feitas: new Set(feitas) });
+const horas = (avisos) => avisos.map((a) => `${R.dataDe(a.instante)} ${R.horaDe(a.instante)}`);
+
+test('datas', () => {
+  assert.equal(R.somarDias('2026-12-31', 1), '2027-01-01');
+  assert.equal(R.somarDias('2028-02-28', 1), '2028-02-29');
+  assert.equal(R.diferencaDias('2027-01-01', '2026-12-24'), 8);
+  assert.equal(R.diaDaSemana('2026-12-24'), 4); // quinta
+  assert.equal(R.diaDaSemana('2026-12-27'), 0); // domingo
+  assert.equal(R.ultimoDiaDoMes('2027-02-10'), 28);
+});
+
+test('pontual não concluída passa para o dia seguinte e conta os adiamentos', () => {
+  const t = pontual();
+  assert.deepEqual(R.situacao(t, '2026-12-24'), { data: '2026-12-24', adiada: 0, concluida: false });
+  assert.deepEqual(R.situacao(t, '2026-12-25'), { data: '2026-12-25', adiada: 1, concluida: false });
+  assert.deepEqual(R.situacao(t, '2026-12-27'), { data: '2026-12-27', adiada: 3, concluida: false });
+  assert.deepEqual(R.situacao(t, '2026-12-20'), { data: '2026-12-24', adiada: 0, concluida: false }); // ainda no futuro
+});
+
+test('concluída para de passar para o dia seguinte', () => {
+  const t = pontual({ concluidaEm: em('2026-12-26', '10:00') });
+  assert.deepEqual(R.situacao(t, '2026-12-30'), { data: '2026-12-26', adiada: 2, concluida: true });
+  assert.equal(R.tarefasDoDia(estado([t]), '2026-12-30', '2026-12-30').length, 0);
+  assert.equal(R.tarefasDoDia(estado([t]), '2026-12-26', '2026-12-26')[0].feita, true);
+});
+
+test('cobrei: volta no dia e horário do prazo, sem perder a conta de adiamentos', () => {
+  const t = pontual({ hora: '09:00', prazoData: '2026-12-26', prazoHora: '16:00' });
+  const c = R.cobrar(t, '2026-12-26', '2026-12-26', '16:00');
+  assert.equal(c.data, '2026-12-26'); assert.equal(c.hora, '16:00'); assert.equal(c.cobrada, true); assert.equal(c.adiada, 2);
+  assert.deepEqual(horas(R.avisosEntre(estado([c]), em('2026-12-26', '12:00'), em('2026-12-26', '23:00'))), ['2026-12-26 15:45', '2026-12-26 15:55']);
+  assert.match(R.textoAviso(R.proximoAviso(estado([c]), em('2026-12-26', '12:00')), em('2026-12-26', '15:45')), /^Cobrar de novo às 16:00, faltam 15 minutos$/);
+  assert.equal(t.cobrada, undefined); // não altera a original
+});
+
+test('prazo avisa 15 e 5 minutos antes mesmo sem cobrar', () => {
+  const t = pontual({ prazoData: '2026-12-26', prazoHora: '16:00' });
+  assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '08:00'), em('2026-12-31', '08:00'))), ['2026-12-26 15:45', '2026-12-26 15:55']);
+});
+
+test('prazo no mesmo horário da tarefa não duplica o aviso', () => {
+  const t = pontual({ hora: '16:00', prazoData: '2026-12-24', prazoHora: '16:00' });
+  assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '08:00'), em('2026-12-24', '23:00'))), ['2026-12-24 15:45', '2026-12-24 15:55']);
+});
+
+test('avisos só para quem tem horário, 15 e 5 minutos antes', () => {
+  assert.equal(R.avisosEntre(estado([pontual()]), 0, em('2027-01-10', '00:00')).length, 0);
+  const t = pontual({ hora: '09:00' });
+  assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '00:00'), em('2026-12-24', '23:59'))), ['2026-12-24 08:45', '2026-12-24 08:55']);
+});
+
+test('pontual com horário avisa de novo no dia seguinte até concluir', () => {
+  const t = pontual({ hora: '09:00' });
+  assert.equal(horas([R.proximoAviso(estado([t]), em('2026-12-24', '08:55'))])[0], '2026-12-25 08:45');
+  assert.equal(R.proximoAviso(estado([{ ...t, concluidaEm: em('2026-12-24', '08:50') }]), em('2026-12-24', '08:50')), null);
+});
+
+test('aviso de antes da criação da tarefa não vale', () => {
+  const t = pontual({ hora: '09:00', em: em('2026-12-24', '08:50') });
+  assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '08:00'), em('2026-12-24', '09:00'))), ['2026-12-24 08:55']);
+});
+
+test('tarefa logo depois da meia-noite avisa na noite anterior', () => {
+  const t = pontual({ data: '2026-12-25', hora: '00:05' });
+  assert.deepEqual(horas(R.avisosEntre(estado([t]), em('2026-12-24', '23:00'), em('2026-12-25', '01:00'))), ['2026-12-24 23:50', '2026-12-25 00:00']);
+});
+
+test('recorrente: diária, dias da semana e mensal', () => {
+  const diaria = recorrente({ frequencia: 'diaria' });
+  assert.equal(R.ocorre(diaria, '2026-11-30'), false); // antes de começar
+  assert.equal(R.ocorre(diaria, '2026-12-01'), true);
+  const semanal = recorrente({ frequencia: 'semanal', diasSemana: [1, 4] });
+  assert.equal(R.ocorre(semanal, '2026-12-24'), true); // quinta
+  assert.equal(R.ocorre(semanal, '2026-12-25'), false);
+  const mensal = recorrente({ frequencia: 'mensal', diaMes: 31 });
+  assert.equal(R.ocorre(mensal, '2026-12-31'), true);
+  assert.equal(R.ocorre(mensal, '2026-12-30'), false);
+  assert.equal(R.ocorre(mensal, '2027-02-28'), true); // mês curto: último dia
+});
+
+test('recorrente não feita fica registrada e não acumula no dia seguinte', () => {
+  const t = recorrente({ frequencia: 'diaria', data: '2026-12-21' });
+  const e = estado([t], ['r|2026-12-21', 'r|2026-12-23']);
+  assert.deepEqual(R.ultimasOcorrencias(t, e.feitas, '2026-12-24', 7), [
+    { dia: '2026-12-21', feita: true }, { dia: '2026-12-22', feita: false }, { dia: '2026-12-23', feita: true }, { dia: '2026-12-24', feita: false }]);
+  assert.equal(R.tarefasDoDia(e, '2026-12-24', '2026-12-24').length, 1);
+});
+
+test('recorrente feita hoje não avisa hoje, só na próxima', () => {
+  const t = recorrente({ frequencia: 'diaria', hora: '08:00' });
+  assert.equal(horas([R.proximoAviso(estado([t], ['r|2026-12-24']), em('2026-12-24', '06:00'))])[0], '2026-12-25 07:45');
+});
+
+test('ordem do dia: horário primeiro, depois importância', () => {
+  const lista = [
+    pontual({ id: 'a', importancia: 'baixa' }), pontual({ id: 'b', importancia: 'alta' }),
+    pontual({ id: 'c', importancia: 'baixa', hora: '14:00' }), pontual({ id: 'd', importancia: 'media', hora: '08:00' }),
+    pontual({ id: 'e', importancia: 'alta', hora: '14:00' }), pontual({ id: 'f', importancia: 'media', prazoData: '2026-12-24', prazoHora: '10:00' })];
+  const dia = R.tarefasDoDia(estado(lista), '2026-12-24', '2026-12-24');
+  assert.deepEqual(dia.map((i) => i.t.id), ['d', 'f', 'e', 'c', 'b', 'a']);
+  assert.equal(dia[1].soPrazo, true);
+});
+
+test('texto do aviso', () => {
+  const a = R.proximoAviso(estado([pontual({ hora: '09:00' })]), em('2026-12-24', '08:00'));
+  assert.equal(R.textoAviso(a, a.instante), 'Às 09:00, faltam 15 minutos');
+  assert.equal(R.textoAviso(a, a.evento - MIN), 'Às 09:00, falta 1 minuto');
+  assert.equal(R.textoAviso(a, a.evento), 'Às 09:00, é agora');
+  assert.equal(R.textoAviso(a, a.evento + 6 * MIN), 'Às 09:00, já passou do horário');
+});

@@ -1,0 +1,176 @@
+package io.github.caiopereira_creator.tarefas;
+
+import android.app.NotificationManager;
+import android.content.Context;
+import android.util.Log;
+import android.webkit.JavascriptInterface;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.time.LocalTime;
+
+/** O que as telas (web/dados.js) podem pedir ao Android. */
+final class Ponte {
+    private final PrincipalActivity tela;
+    private final Context c;
+
+    Ponte(PrincipalActivity tela) {
+        this.tela = tela;
+        this.c = tela.getApplicationContext();
+    }
+
+    @JavascriptInterface
+    public void configurar(String url, String chave) {
+        synchronized (Armazem.TRAVA) {
+            try {
+                Armazem.abrir(c).put("url", url).put("chave", chave);
+                Armazem.gravar(c);
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "configurar", erro);
+            }
+        }
+    }
+
+    @JavascriptInterface
+    public String carregar() {
+        synchronized (Armazem.TRAVA) {
+            try {
+                JSONObject e = Armazem.abrir(c);
+                return new JSONObject()
+                        .put("registros", e.getJSONObject("registros"))
+                        .put("dentro", Armazem.texto(e, "token") != null)
+                        .put("usuario", Armazem.texto(e, "usuario"))
+                        .put("ultimaSync", e.optLong("ultimaSync"))
+                        .put("situacao", Sincronizador.situacao)
+                        .put("resumo", e.optString("resumo"))
+                        .put("permissoes", new JSONObject()
+                                .put("notificacoes", PrincipalActivity.notificacoesLiberadas(c))
+                                .put("telaCheia", PrincipalActivity.telaCheiaLiberada(c))
+                                .put("bateria", PrincipalActivity.bateriaLiberada(c)))
+                        .toString();
+            } catch (JSONException erro) {
+                throw new IllegalStateException(erro);
+            }
+        }
+    }
+
+    @JavascriptInterface
+    public void gravar(String mudancas) {
+        synchronized (Armazem.TRAVA) {
+            try {
+                JSONObject e = Armazem.abrir(c);
+                JSONArray lista = new JSONArray(mudancas);
+                for (int i = 0; i < lista.length(); i++) {
+                    JSONObject m = lista.getJSONObject(i);
+                    Armazem.mudar(e, m.getString("id"), m.getJSONObject("dados"));
+                }
+                Armazem.gravar(c);
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "gravar", erro);
+            }
+        }
+        Agendador.processar(c);
+        Notificador.limparResolvidas(c);
+        Sincronizador.emSegundoPlano(c);
+        SincroniaJob.agora(c); // se estiver sem internet, envia quando ela voltar
+    }
+
+    @JavascriptInterface
+    public void sincronizar() {
+        Sincronizador.emSegundoPlano(c);
+    }
+
+    /** Entrar e criar acesso: a resposta volta para window.respostaDoAndroid. */
+    @JavascriptInterface
+    public void chamar(final int id, final String funcao, final String argumentos) {
+        Sincronizador.FILA.execute(new Runnable() {
+            @Override public void run() {
+                String resposta;
+                try {
+                    resposta = Sincronizador.chamar(c, funcao, argumentos);
+                } catch (Sincronizador.ErroDoBanco erro) {
+                    resposta = "!servidor";
+                } catch (IOException erro) {
+                    resposta = "!sem_internet";
+                }
+                tela.rodar("respostaDoAndroid(" + id + "," + JSONObject.quote(resposta) + ")");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void abrirSessao(String token, String usuario) {
+        synchronized (Armazem.TRAVA) {
+            try {
+                JSONObject e = Armazem.abrir(c);
+                String antes = Armazem.texto(e, "usuario");
+                if (antes != null && !antes.equals(usuario)) e.put("registros", new JSONObject()); // outra conta: não mistura
+                // No dia em que entra, o resumo da manhã só começa no dia seguinte se o horário já passou.
+                String resumo = e.optString("resumo");
+                if (antes == null && !resumo.isEmpty() && !LocalTime.parse(resumo).isAfter(LocalTime.now())) e.put("resumoDia", LocalDate.now().toString());
+                e.put("token", token).put("usuario", usuario).put("cursor", 0);
+                Armazem.gravar(c);
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "abrirSessao", erro);
+            }
+        }
+        SincroniaJob.garantir(c);
+    }
+
+    @JavascriptInterface
+    public void sair() {
+        final String token;
+        synchronized (Armazem.TRAVA) {
+            JSONObject e = Armazem.abrir(c);
+            token = Armazem.texto(e, "token");
+            for (String campo : new String[]{"token", "usuario", "cursor", "ultimaSync", "resumoDia"}) e.remove(campo);
+            try {
+                e.put("registros", new JSONObject()).put("sonecas", new JSONObject()).put("tocando", new JSONObject());
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "sair", erro);
+            }
+            Armazem.gravar(c);
+        }
+        SincroniaJob.parar(c);
+        c.getSystemService(NotificationManager.class).cancelAll();
+        Agendador.processar(c);
+        if (token == null) return;
+        Sincronizador.FILA.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    Sincronizador.chamar(c, "tarefas_sair", new JSONObject().put("p_token", token).toString());
+                } catch (IOException | JSONException erro) {
+                    Log.w("Tarefas", "A sessão antiga continua aberta no banco", erro);
+                }
+            }
+        });
+    }
+
+    /** hora "07:00" ou vazio para desligar. */
+    @JavascriptInterface
+    public void definirResumo(String hora) {
+        synchronized (Armazem.TRAVA) {
+            try {
+                JSONObject e = Armazem.abrir(c).put("resumo", hora);
+                boolean aindaVem = !hora.isEmpty() && LocalTime.parse(hora).isAfter(LocalTime.now());
+                if (aindaVem) e.remove("resumoDia");
+                else e.put("resumoDia", LocalDate.now().toString());
+                Armazem.gravar(c);
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "definirResumo", erro);
+            }
+        }
+        Agendador.processar(c);
+    }
+
+    @JavascriptInterface
+    public void liberar(final String qual) {
+        tela.runOnUiThread(new Runnable() {
+            @Override public void run() { tela.liberar(qual); }
+        });
+    }
+}

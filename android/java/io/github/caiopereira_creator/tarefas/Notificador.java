@@ -1,0 +1,182 @@
+package io.github.caiopereira_creator.tarefas;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.service.notification.StatusBarNotification;
+
+import org.json.JSONObject;
+
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+
+/** Monta as notificações. Cada tarefa tem no máximo uma na tela, identificada pelo id da tarefa. */
+final class Notificador {
+    private static final String ALTA = "alta_1";
+    private static final String AVISO = "aviso_1";
+    private static final String QUIETO = "quieto_1";
+    private static final String RESUMO = "resumo_1";
+    private static final int ID_RESUMO = 1;
+    private static final int LINHAS_RESUMO = 7;
+
+    private Notificador() {}
+
+    static void criarCanais(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm.getNotificationChannel(RESUMO) != null) return; // o último a ser criado: os outros já existem
+
+        NotificationChannel alta = new NotificationChannel(ALTA, "Importância alta", NotificationManager.IMPORTANCE_HIGH);
+        alta.setDescription("Toca como despertador");
+        Uri som = RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_ALARM) != null
+                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE); // celular sem som de alarme escolhido
+        alta.setSound(som, new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+        alta.enableVibration(true);
+        alta.setVibrationPattern(new long[]{0, 700, 300, 700, 300, 700, 900});
+
+        NotificationChannel aviso = new NotificationChannel(AVISO, "Importância média e baixa", NotificationManager.IMPORTANCE_HIGH);
+        aviso.setDescription("Toca uma vez");
+        aviso.enableVibration(true);
+
+        NotificationChannel quieto = new NotificationChannel(QUIETO, "Já avisadas", NotificationManager.IMPORTANCE_DEFAULT);
+        quieto.setDescription("A tarefa continua na tela depois que o alarme para");
+        quieto.setSound(null, null);
+        quieto.enableVibration(false);
+
+        NotificationChannel resumo = new NotificationChannel(RESUMO, "Resumo da manhã", NotificationManager.IMPORTANCE_DEFAULT);
+
+        List<NotificationChannel> todos = Arrays.asList(alta, aviso, quieto, resumo);
+        for (NotificationChannel canal : todos) canal.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannels(todos);
+    }
+
+    static void avisar(Context c, Aviso a, long agora) {
+        criarCanais(c);
+        Tarefa t = a.tarefa;
+        Bundle dados = new Bundle();
+        dados.putString("id", t.id);
+        dados.putString("dia", a.dia.toString());
+        dados.putString("hora", a.hora.toString());
+        dados.putString("tipo", a.tipo);
+        dados.putLong("evento", a.evento);
+        dados.putString("titulo", t.titulo);
+        dados.putString("importancia", t.importancia);
+
+        Uri chave = Uri.parse("tarefa:" + Uri.encode(t.id) + "/" + a.dia);
+        PendingIntent tela = PendingIntent.getActivity(c, 0,
+                new Intent(c, AlarmeActivity.class).setData(chave).putExtras(dados).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification.Builder b = new Notification.Builder(c, t.alta() ? ALTA : AVISO)
+                .setSmallIcon(R.drawable.aviso)
+                .setColor(c.getColor(cor(t.importancia)))
+                .setContentTitle(t.sinal() + " " + t.titulo)
+                .setContentText(a.texto(agora))
+                .setCategory(t.alta() ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setWhen(agora).setShowWhen(true)
+                .setAutoCancel(true)
+                .setContentIntent(abrirApp(c))
+                .setFullScreenIntent(tela, true)
+                .setDeleteIntent(acao(c, Receptor.DISPENSAR, chave, dados))
+                .addExtras(dados)
+                .addAction(new Notification.Action.Builder(null, "Concluir", acao(c, Receptor.CONCLUIR, chave, dados)).build())
+                .addAction(new Notification.Action.Builder(null, "Adiar 10 min", acao(c, Receptor.ADIAR, chave, dados)).build());
+        Notification n = b.build();
+        if (t.alta()) n.flags |= Notification.FLAG_INSISTENT; // repete o som até alguém responder
+
+        // Número novo a cada aviso: o Android só abre a tela por cima do bloqueio para notificação nova.
+        int numero = (int) (agora / 1000L);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        cancelar(c, t.id);
+        nm.notify(t.id, numero, n);
+    }
+
+    /** O despertador parou: a tarefa continua na tela de bloqueio, sem som. */
+    static void silenciar(Context c, String id) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        for (StatusBarNotification s : nm.getActiveNotifications()) {
+            if (!id.equals(s.getTag()) || !ALTA.equals(s.getNotification().getChannelId())) continue;
+            Notification.Builder b = Notification.Builder.recoverBuilder(c, s.getNotification())
+                    .setChannelId(QUIETO)
+                    .setFullScreenIntent(null, false);
+            Notification n = b.build();
+            n.flags &= ~Notification.FLAG_INSISTENT;
+            nm.cancel(s.getTag(), s.getId());
+            nm.notify(id, 0, n);
+        }
+    }
+
+    static void cancelar(Context c, String id) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        for (StatusBarNotification s : nm.getActiveNotifications()) {
+            if (id.equals(s.getTag())) nm.cancel(s.getTag(), s.getId());
+        }
+    }
+
+    /** Tira da tela o que já foi concluído ou excluído em outro lugar. */
+    static void limparResolvidas(Context c) {
+        synchronized (Armazem.TRAVA) {
+            JSONObject e = Armazem.abrir(c);
+            Set<String> feitas = Armazem.feitas(e);
+            NotificationManager nm = c.getSystemService(NotificationManager.class);
+            for (StatusBarNotification s : nm.getActiveNotifications()) {
+                String dia = s.getNotification().extras.getString("dia");
+                if (s.getTag() == null || dia == null) continue;
+                Tarefa t = Armazem.tarefa(e, s.getTag());
+                if (t == null || !Planejador.pendente(t, LocalDate.parse(dia), feitas)) nm.cancel(s.getTag(), s.getId());
+            }
+        }
+        AlarmeActivity.conferir();
+    }
+
+    static void resumo(Context c, List<Tarefa> tarefas) {
+        if (tarefas.isEmpty()) return;
+        criarCanais(c);
+        String titulo = tarefas.size() == 1 ? "Hoje: 1 tarefa" : "Hoje: " + tarefas.size() + " tarefas";
+        Notification.InboxStyle lista = new Notification.InboxStyle().setBigContentTitle(titulo);
+        StringBuilder curto = new StringBuilder();
+        for (int i = 0; i < tarefas.size(); i++) {
+            Tarefa t = tarefas.get(i);
+            if (i < LINHAS_RESUMO) lista.addLine(t.sinal() + " " + (t.hora == null ? "" : t.hora + " ") + t.titulo);
+            if (i < 3) curto.append(i == 0 ? "" : ", ").append(t.titulo);
+        }
+        if (tarefas.size() > LINHAS_RESUMO) lista.setSummaryText("e mais " + (tarefas.size() - LINHAS_RESUMO));
+        Notification n = new Notification.Builder(c, RESUMO)
+                .setSmallIcon(R.drawable.aviso)
+                .setColor(c.getColor(R.color.placa_media))
+                .setContentTitle(titulo)
+                .setContentText(curto)
+                .setStyle(lista)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(abrirApp(c))
+                .build();
+        c.getSystemService(NotificationManager.class).notify(ID_RESUMO, n);
+    }
+
+    static int cor(String importancia) {
+        return "alta".equals(importancia) ? R.color.placa_alta : "media".equals(importancia) ? R.color.placa_media : R.color.placa_baixa;
+    }
+
+    private static PendingIntent abrirApp(Context c) {
+        return PendingIntent.getActivity(c, 0, new Intent(c, PrincipalActivity.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static PendingIntent acao(Context c, String acao, Uri chave, Bundle dados) {
+        Intent i = new Intent(c, Receptor.class).setAction(acao).setData(chave).putExtras(dados).addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+        return PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+}

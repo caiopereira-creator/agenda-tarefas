@@ -1,0 +1,71 @@
+package io.github.caiopereira_creator.tarefas;
+
+import android.content.Context;
+import android.os.Bundle;
+import android.util.Log;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** O que os botões da notificação e da tela de alarme fazem, sem abrir o app. */
+final class Acoes {
+    private Acoes() {}
+
+    static void concluir(Context c, String id, String dia) {
+        synchronized (Armazem.TRAVA) {
+            try {
+                JSONObject e = Armazem.abrir(c);
+                Tarefa t = Armazem.tarefa(e, id);
+                if (t != null && t.recorrente) {
+                    Armazem.mudar(e, id + "|" + dia, new JSONObject().put("k", "feita").put("tarefa", id).put("dia", dia).put("feita", true));
+                } else if (t != null && !t.concluida) {
+                    JSONObject dados = new JSONObject(e.getJSONObject("registros").getJSONObject(id).getJSONObject("dados").toString());
+                    Armazem.mudar(e, id, dados.put("concluidaEm", System.currentTimeMillis()));
+                }
+                e.getJSONObject("sonecas").remove(id);
+                e.getJSONObject("tocando").remove(id);
+                Armazem.gravar(c);
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "Não consegui concluir", erro);
+            }
+        }
+        Notificador.cancelar(c, id);
+        Agendador.processar(c);
+        SincroniaJob.agora(c);
+        AlarmeActivity.conferir();
+        PrincipalActivity.avisarTela();
+    }
+
+    static void adiar(Context c, Bundle aviso) {
+        String id = aviso.getString("id");
+        long agora = System.currentTimeMillis();
+        synchronized (Armazem.TRAVA) {
+            try {
+                JSONObject e = Armazem.abrir(c);
+                e.getJSONObject("sonecas").put(id, new JSONObject()
+                        .put("quando", agora + Agendador.SONECA).put("criada", agora)
+                        .put("dia", aviso.getString("dia")).put("hora", aviso.getString("hora"))
+                        .put("tipo", aviso.getString("tipo")).put("evento", aviso.getLong("evento")));
+                e.getJSONObject("tocando").remove(id);
+                Armazem.gravar(c);
+            } catch (JSONException erro) {
+                Log.e("Tarefas", "Não consegui adiar", erro);
+            }
+        }
+        Notificador.cancelar(c, id);
+        Agendador.processar(c);
+    }
+
+    /** Só para o som; a tarefa continua na tela de bloqueio. */
+    static void calar(Context c, String id) {
+        esquecerToque(c, id);
+        Notificador.silenciar(c, id);
+    }
+
+    static void esquecerToque(Context c, String id) {
+        synchronized (Armazem.TRAVA) {
+            JSONObject e = Armazem.abrir(c);
+            if (e.optJSONObject("tocando").remove(id) != null) Armazem.gravar(c);
+        }
+    }
+}

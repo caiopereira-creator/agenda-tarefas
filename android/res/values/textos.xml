@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nome">Minhas Tarefas</string>
+    <color name="asfalto">#2b3036</color>
+    <color name="placa_alta">#c1121f</color>
+    <color name="placa_media">#ffb703</color>
+    <color name="placa_baixa">#00694e</color>
+    <color name="icone_fundo">#2b3036</color>
+    <color name="tinta">#1e2226</color>
+</resources>

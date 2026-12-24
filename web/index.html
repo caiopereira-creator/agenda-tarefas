@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Minhas Tarefas</title>
+<meta name="description" content="Agenda de tarefas pontuais e recorrentes.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#2b3036">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icones/icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icones/icone-180.png">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+
+<!-- As placas de trânsito dizem a importância pela cor e também pela forma. -->
+<svg width="0" height="0" aria-hidden="true" class="simbolos">
+  <symbol id="placa-alta" viewBox="0 0 40 40">
+    <path d="M12.7 1.5h14.6L38.5 12.7v14.6L27.3 38.5H12.7L1.5 27.3V12.7z" fill="var(--placa)"/>
+    <path d="M14 4.7h12l9.3 9.3v12L26 35.3H14L4.7 26V14z" fill="none" stroke="var(--filete)" stroke-width="1.7"/>
+  </symbol>
+  <symbol id="placa-media" viewBox="0 0 40 40">
+    <rect x="6.6" y="6.6" width="26.8" height="26.8" rx="3.4" transform="rotate(45 20 20)" fill="var(--placa)"/>
+    <rect x="9.2" y="9.2" width="21.6" height="21.6" rx="1.8" transform="rotate(45 20 20)" fill="none" stroke="var(--filete)" stroke-width="1.7"/>
+  </symbol>
+  <symbol id="placa-baixa" viewBox="0 0 40 40">
+    <rect x="1.5" y="6" width="37" height="28" rx="4" fill="var(--placa)"/>
+    <rect x="4.3" y="8.8" width="31.4" height="22.4" rx="2" fill="none" stroke="var(--filete)" stroke-width="1.7"/>
+  </symbol>
+  <symbol id="visto" viewBox="0 0 40 40">
+    <path d="M12.6 20.8l5 5 10-10.6" fill="none" stroke="var(--filete)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+</svg>
+
+<section id="entrada" class="entrada" hidden>
+  <form id="form-entrada" novalidate>
+    <p class="placas" aria-hidden="true">
+      <svg class="placa alta"><use href="#placa-alta"/></svg>
+      <svg class="placa media"><use href="#placa-media"/></svg>
+      <svg class="placa baixa"><use href="#placa-baixa"/></svg>
+    </p>
+    <h1>Minhas Tarefas</h1>
+    <p id="entrada-texto"></p>
+    <label class="campo">Usuário
+      <input id="entrada-usuario" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="60">
+    </label>
+    <label class="campo">Senha
+      <input id="entrada-senha" type="password" autocomplete="current-password" maxlength="72">
+    </label>
+    <label class="marcar"><input id="entrada-mostrar" type="checkbox"> Mostrar senha</label>
+    <p id="entrada-erro" class="erro" role="alert"></p>
+    <button id="entrada-enviar" class="principal">Entrar</button>
+  </form>
+</section>
+
+<div id="app" class="app" hidden>
+  <header class="topo">
+    <h1 id="titulo"></h1>
+    <button id="abrir-ajustes" class="so-icone" aria-label="Ajustes">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9" /><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
+    </button>
+    <p id="sincronia" role="status"></p>
+    <div class="filtro" role="group" aria-label="Categoria">
+      <button data-categoria="tudo">Tudo</button>
+      <button data-categoria="sirtec">Sirtec</button>
+      <button data-categoria="pessoal">Pessoal</button>
+    </div>
+  </header>
+  <nav class="abas" aria-label="Telas">
+    <button data-tela="hoje">Hoje</button>
+    <button data-tela="proximos">Próximos dias</button>
+    <button data-tela="recorrentes">Recorrentes</button>
+  </nav>
+  <main id="lista" tabindex="-1"></main>
+  <button id="nova" class="nova">Nova tarefa</button>
+</div>
+
+<dialog id="ficha" aria-labelledby="ficha-titulo">
+  <form id="form-ficha" novalidate>
+    <h2 id="ficha-titulo" tabindex="-1" autofocus>Nova tarefa</h2>
+    <label class="campo">Tarefa
+      <input id="f-titulo" maxlength="200" autocomplete="off" enterkeyhint="done">
+    </label>
+    <p id="f-titulo-erro" class="erro" role="alert"></p>
+
+    <fieldset class="opcoes" id="campo-tipo"><legend>Tipo</legend>
+      <label><input type="radio" name="tipo" value="pontual"><span>Pontual</span></label>
+      <label><input type="radio" name="tipo" value="recorrente"><span>Recorrente</span></label>
+    </fieldset>
+
+    <fieldset class="opcoes placas-opcao"><legend>Importância</legend>
+      <label><input type="radio" name="importancia" value="alta"><span><svg class="placa alta" aria-hidden="true"><use href="#placa-alta"/></svg>Alta</span></label>
+      <label><input type="radio" name="importancia" value="media"><span><svg class="placa media" aria-hidden="true"><use href="#placa-media"/></svg>Média</span></label>
+      <label><input type="radio" name="importancia" value="baixa"><span><svg class="placa baixa" aria-hidden="true"><use href="#placa-baixa"/></svg>Baixa</span></label>
+    </fieldset>
+
+    <fieldset class="opcoes"><legend>Categoria</legend>
+      <label><input type="radio" name="categoria" value="sirtec"><span>Sirtec</span></label>
+      <label><input type="radio" name="categoria" value="pessoal"><span>Pessoal</span></label>
+    </fieldset>
+
+    <div data-so="recorrente">
+      <fieldset class="opcoes"><legend>Repete</legend>
+        <label><input type="radio" name="frequencia" value="diaria"><span>Todo dia</span></label>
+        <label><input type="radio" name="frequencia" value="semanal"><span>Na semana</span></label>
+        <label><input type="radio" name="frequencia" value="mensal"><span>Todo mês</span></label>
+      </fieldset>
+      <fieldset class="opcoes dias" data-frequencia="semanal"><legend>Dias da semana</legend>
+        <label><input type="checkbox" name="dia" value="0" aria-label="Domingo"><span aria-hidden="true">D</span></label>
+        <label><input type="checkbox" name="dia" value="1" aria-label="Segunda"><span aria-hidden="true">S</span></label>
+        <label><input type="checkbox" name="dia" value="2" aria-label="Terça"><span aria-hidden="true">T</span></label>
+        <label><input type="checkbox" name="dia" value="3" aria-label="Quarta"><span aria-hidden="true">Q</span></label>
+        <label><input type="checkbox" name="dia" value="4" aria-label="Quinta"><span aria-hidden="true">Q</span></label>
+        <label><input type="checkbox" name="dia" value="5" aria-label="Sexta"><span aria-hidden="true">S</span></label>
+        <label><input type="checkbox" name="dia" value="6" aria-label="Sábado"><span aria-hidden="true">S</span></label>
+      </fieldset>
+      <label class="campo curto" data-frequencia="mensal">Dia do mês
+        <input id="f-dia-mes" type="number" inputmode="numeric" min="1" max="31">
+      </label>
+    </div>
+
+    <div class="lado">
+      <label class="campo" data-so="pontual">Dia
+        <input id="f-data" type="date">
+      </label>
+      <label class="campo">Horário (opcional)
+        <input id="f-hora" type="time">
+      </label>
+    </div>
+
+    <fieldset data-so="pontual" class="prazo"><legend>Prazo (opcional)</legend>
+      <div class="lado">
+        <label class="campo">Dia <input id="f-prazo-data" type="date"></label>
+        <label class="campo">Horário <input id="f-prazo-hora" type="time"></label>
+      </div>
+      <p class="ajuda">Quando você tocar em Cobrei, a tarefa volta neste dia e horário para cobrar de novo.</p>
+    </fieldset>
+    <p id="ficha-erro" class="erro" role="alert"></p>
+
+    <button id="ficha-excluir" type="button" class="excluir">Excluir tarefa</button>
+    <div id="ficha-confirmar" class="confirmar" hidden>
+      <p id="ficha-confirmar-texto"></p>
+      <div class="acoes">
+        <button id="ficha-excluir-sim" type="button" class="principal">Excluir</button>
+        <button id="ficha-excluir-nao" type="button">Manter</button>
+      </div>
+    </div>
+
+    <div class="acoes">
+      <button id="ficha-salvar" class="principal">Salvar</button>
+      <button id="ficha-fechar" type="button">Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cobrar" aria-labelledby="cobrar-titulo">
+  <form id="form-cobrar" novalidate>
+    <h2 id="cobrar-titulo">Cobrar de novo</h2>
+    <p id="cobrar-tarefa"></p>
+    <div class="lado">
+      <label class="campo">Dia <input id="c-data" type="date"></label>
+      <label class="campo">Horário <input id="c-hora" type="time"></label>
+    </div>
+    <p id="cobrar-erro" class="erro" role="alert"></p>
+    <div class="acoes">
+      <button class="principal">Cobrar de novo</button>
+      <button id="cobrar-fechar" type="button">Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ajustes" aria-labelledby="ajustes-titulo">
+  <h2 id="ajustes-titulo" tabindex="-1" autofocus>Ajustes</h2>
+  <div id="ajustes-corpo"></div>
+</dialog>
+
+<p id="recado" class="recado" role="status"></p>
+
+<script src="config.js"></script>
+<script src="regras.js"></script>
+<script src="dados.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

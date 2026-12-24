@@ -1,0 +1,227 @@
+/*
+ * Guarda as tarefas no aparelho e mantém tudo igual ao banco.
+ * No navegador, isso é feito aqui. No APK, quem guarda e sincroniza é o Android (Ponte.java),
+ * para os alarmes funcionarem com o app fechado; aqui só se repassa.
+ *
+ * Cada registro é { dados, em, sujo }: "em" é a hora da mudança e "sujo" quer dizer que falta enviar.
+ */
+const Dados = (() => {
+  'use strict';
+
+  const CHAVE = 'minhas-tarefas';
+  const DIAS_GUARDADOS = 45; // concluídas e excluídas saem do aparelho depois disso; no banco ficam
+  const nativo = window.Android || null;
+  const vazio = () => ({ registros: {}, cursor: 0, token: null, usuario: null, ultimaSync: 0 });
+
+  let estado = vazio();
+  let situacao = 'parado'; // parado | sincronizando | sem_internet | erro
+  let pronto = null; // listas prontas, refeitas quando algo muda
+  let rodando = false;
+  let repetir = false;
+  let relogio = null;
+  const ouvintes = [];
+
+  function avisar() {
+    pronto = null;
+    ouvintes.forEach((f) => f());
+  }
+
+  // ---- aparelho ----
+  function ler() {
+    if (nativo) return JSON.parse(nativo.carregar());
+    try {
+      return Object.assign(vazio(), JSON.parse(localStorage.getItem(CHAVE) || '{}'));
+    } catch (e) {
+      return estado;
+    }
+  }
+  // Relê antes de mudar: outra aba do navegador pode ter gravado nesse meio tempo.
+  function alterar(mudanca) {
+    estado = ler();
+    mudanca(estado);
+    try {
+      localStorage.setItem(CHAVE, JSON.stringify(estado));
+    } catch (e) { /* navegador sem armazenamento: vale enquanto a página estiver aberta */ }
+    avisar();
+  }
+
+  function limparAntigos(e) {
+    const limite = Regras.somarDias(Regras.dataDe(Date.now()), -DIAS_GUARDADOS);
+    for (const [id, r] of Object.entries(e.registros)) {
+      if (r.sujo || r.dados.k !== 'tarefa') continue;
+      const fim = r.dados.excluida ? r.em : r.dados.concluidaEm;
+      if (fim && Regras.dataDe(fim) < limite) delete e.registros[id];
+    }
+  }
+
+  // ---- banco ----
+  const esperando = {};
+  let pedidos = 0;
+  window.respostaDoAndroid = (id, texto) => {
+    const p = esperando[id];
+    delete esperando[id];
+    if (texto.startsWith('!')) p.falhou(new Error(texto.slice(1)));
+    else p.ok(JSON.parse(texto));
+  };
+
+  async function chamar(funcao, argumentos) {
+    if (nativo) {
+      return new Promise((ok, falhou) => {
+        const id = ++pedidos;
+        esperando[id] = { ok, falhou };
+        nativo.chamar(id, funcao, JSON.stringify(argumentos));
+      });
+    }
+    let resposta;
+    try {
+      resposta = await fetch(`${CONFIG.url}/rest/v1/rpc/${funcao}`, {
+        method: 'POST',
+        headers: { apikey: CONFIG.chave, 'Content-Type': 'application/json' },
+        body: JSON.stringify(argumentos),
+      });
+    } catch (e) {
+      throw new Error('sem_internet');
+    }
+    if (!resposta.ok) throw new Error('servidor');
+    return resposta.json();
+  }
+
+  async function sincronizar() {
+    if (nativo) return nativo.sincronizar();
+    if (!estado.token) return;
+    if (rodando) { repetir = true; return; }
+    rodando = true;
+    situacao = 'sincronizando';
+    avisar();
+    try {
+      do {
+        repetir = false;
+        const token = estado.token;
+        const enviar = Object.entries(estado.registros).filter(([, r]) => r.sujo).slice(0, 300)
+          .map(([id, r]) => ({ id, dados: r.dados, em: r.em }));
+        const r = await chamar('tarefas_sincronizar', { p_token: token, p_cursor: estado.cursor, p_mudancas: enviar });
+        if (estado.token !== token) break; // saiu da conta enquanto esperava
+        if (r.erro === 'sessao_invalida') { alterar((e) => { e.token = null; }); break; }
+        if (r.erro) throw new Error('servidor');
+        alterar((e) => {
+          for (const x of enviar) {
+            const local = e.registros[x.id];
+            if (local && local.em === x.em) delete local.sujo;
+          }
+          for (const x of r.registros) {
+            const local = e.registros[x.id];
+            if (!local || x.em > local.em) e.registros[x.id] = { dados: x.dados, em: x.em };
+          }
+          e.cursor = Math.max(e.cursor, r.cursor);
+          e.ultimaSync = Date.now();
+          limparAntigos(e);
+        });
+        if (Object.values(estado.registros).some((x) => x.sujo)) repetir = true;
+      } while (repetir);
+      situacao = 'parado';
+    } catch (e) {
+      situacao = e.message === 'sem_internet' ? 'sem_internet' : 'erro';
+    }
+    rodando = false;
+    avisar();
+  }
+
+  // ---- o que a tela usa ----
+  function listas() {
+    if (pronto) return pronto;
+    const tarefas = [];
+    const feitas = new Set();
+    for (const [id, r] of Object.entries(estado.registros)) {
+      if (r.dados.k === 'tarefa' && !r.dados.excluida) tarefas.push(Object.assign({}, r.dados, { id, em: r.em }));
+      else if (r.dados.k === 'feita' && r.dados.feita) feitas.add(id);
+    }
+    pronto = { tarefas, feitas };
+    return pronto;
+  }
+
+  // mudancas: [{ id, dados }]
+  function gravar(mudancas) {
+    if (nativo) {
+      nativo.gravar(JSON.stringify(mudancas));
+      estado = ler();
+      avisar();
+      return;
+    }
+    alterar((e) => {
+      for (const { id, dados } of mudancas) {
+        const anterior = e.registros[id];
+        // Quem muda depois de ver a versão anterior sempre vence, mesmo com o relógio atrasado.
+        const em = Math.max(Date.now(), anterior ? anterior.em + 1 : 0);
+        e.registros[id] = { dados, em, sujo: true };
+      }
+    });
+    clearTimeout(relogio);
+    relogio = setTimeout(sincronizar, 400);
+  }
+
+  async function abrirSessao(funcao, usuario, senha) {
+    const r = await chamar(funcao, { p_usuario: usuario, p_senha: senha });
+    if (r.erro) throw new Error(r.erro);
+    if (nativo) {
+      nativo.abrirSessao(r.token, r.usuario);
+      estado = ler();
+      avisar();
+    } else {
+      alterar((e) => {
+        // Entrou outra conta neste navegador: não mistura as tarefas.
+        if (e.usuario && e.usuario !== r.usuario) Object.assign(e, vazio());
+        e.token = r.token;
+        e.usuario = r.usuario;
+        e.cursor = 0;
+      });
+    }
+    sincronizar();
+  }
+
+  function sair() {
+    const token = estado.token;
+    if (nativo) {
+      nativo.sair();
+      estado = ler();
+      avisar();
+      return;
+    }
+    alterar((e) => Object.assign(e, vazio()));
+    if (token) chamar('tarefas_sair', { p_token: token }).catch(() => {});
+  }
+
+  function iniciar() {
+    if (nativo) {
+      nativo.configurar(CONFIG.url, CONFIG.chave);
+      // O Android chama quando algo muda por fora da tela: sincronização, botão da notificação, permissão.
+      window.mudouNoAndroid = () => { estado = ler(); avisar(); };
+      estado = ler();
+      return;
+    }
+    estado = ler();
+    window.addEventListener('storage', (ev) => { if (ev.key === CHAVE) { estado = ler(); avisar(); } });
+    window.addEventListener('online', sincronizar);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
+    setInterval(() => { if (!document.hidden) sincronizar(); }, 60000);
+    sincronizar();
+  }
+
+  return {
+    nativo: !!nativo,
+    iniciar, listas, gravar, sincronizar, sair,
+    aoMudar: (f) => ouvintes.push(f),
+    temConta: async () => (await chamar('tarefas_situacao', {})).tem_conta,
+    entrar: (u, s) => abrirSessao('tarefas_entrar', u, s),
+    criarAcesso: (u, s) => abrirSessao('tarefas_criar_acesso', u, s),
+    get dentro() { return nativo ? !!estado.dentro : !!estado.token; },
+    get usuario() { return estado.usuario; },
+    get ultimaSync() { return estado.ultimaSync || 0; },
+    get situacao() { return nativo ? estado.situacao : situacao; },
+    get faltaEnviar() { return Object.values(estado.registros).some((r) => r.sujo); },
+    // Só no APK:
+    get resumo() { return estado.resumo || ''; },
+    get permissoes() { return estado.permissoes || {}; },
+    definirResumo: (hora) => { nativo.definirResumo(hora); estado = ler(); },
+    liberar: (qual) => nativo.liberar(qual),
+  };
+})();
