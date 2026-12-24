@@ -86,6 +86,22 @@ const Dados = (() => {
     return resposta.json();
   }
 
+  // Com o app fechado, o celular só procura novidades a cada 15 minutos: isto chama ele para buscar já.
+  // Urgente acorda o celular parado: fica para o que toca, ou tocaria, na próxima meia hora.
+  function chamarCelular(token, enviados) {
+    const agora = Date.now();
+    const urgente = enviados.some(({ dados }) => {
+      const base = dados.k === 'feita' ? (estado.registros[dados.tarefa] || {}).dados : dados;
+      if (!base || (base.k !== 'tarefa' && base.k !== 'reuniao')) return false;
+      const lista = [Object.assign({}, base, { id: 'x', em: 0, concluidaEm: null })];
+      const tarefas = base.k === 'tarefa' ? lista : [], reunioes = base.k === 'reuniao' ? lista : [];
+      return Regras.avisosEntre({ tarefas, reunioes, feitas: new Set() }, agora, agora + 30 * Regras.MINUTO).length > 0;
+    });
+    fetch(`${CONFIG.url}/functions/v1/tarefas-avisar`, {
+      method: 'POST', keepalive: true, headers: { apikey: CONFIG.chave, 'Content-Type': 'application/json' }, body: JSON.stringify({ token, urgente }),
+    }).catch(() => { /* sem o aviso, o celular busca na próxima vez */ });
+  }
+
   async function sincronizar() {
     if (nativo) return nativo.sincronizar();
     if (!estado.token) return;
@@ -116,6 +132,7 @@ const Dados = (() => {
           e.ultimaSync = Date.now();
           limparAntigos(e);
         });
+        if (enviar.length) chamarCelular(token, enviar);
         if (Object.values(estado.registros).some((x) => x.sujo)) repetir = true;
       } while (repetir);
       situacao = 'parado';
@@ -192,7 +209,7 @@ const Dados = (() => {
 
   function iniciar() {
     if (nativo) {
-      nativo.configurar(CONFIG.url, CONFIG.chave);
+      nativo.configurar(CONFIG.url, CONFIG.chave, CONFIG.aviso);
       // O Android chama quando algo muda por fora da tela: sincronização, botão da notificação, permissão.
       window.mudouNoAndroid = () => { estado = ler(); avisar(); };
       estado = ler();

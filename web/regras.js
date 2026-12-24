@@ -14,7 +14,8 @@
 
   const MINUTO = 60000;
   const DIA = 86400000;
-  const ANTECEDENCIAS = [15, 5];
+  const ANTECEDENCIAS = [15, 5, 0]; // minutos antes; 0 é na hora
+  const PRAZO_DO_DIA = '08:00'; // quando avisar do prazo que só tem o dia
   const PESO = { alta: 0, media: 1, baixa: 2 };
 
   const dois = (n) => String(n).padStart(2, '0');
@@ -190,17 +191,18 @@
     return itens.sort(comparar);
   }
 
-  // ---- avisos: 15 e 5 minutos antes ----
+  // ---- avisos: 15 minutos antes, 5 minutos antes e na hora ----
   // Devolve os avisos com instante depois de "de" e até "ate".
   function avisosDaTarefa(t, feitas, de, ate) {
     const saida = [];
-    const incluir = (dia, hora, tipo) => {
+    const diaDoPrazo = t.prazoData && !t.prazoHora ? diaValido(t, t.prazoData) : null; // prazo só com o dia
+    const incluir = (dia, hora, tipo, antecedencias) => {
       const evento = instante(dia, hora);
-      for (const minutos of ANTECEDENCIAS) {
+      for (const minutos of antecedencias || ANTECEDENCIAS) {
         const quando = evento - minutos * MINUTO;
         // Aviso de antes da última mudança na tarefa não vale: ela foi criada ou alterada depois dele.
         if (quando > de && quando <= ate && quando > (t.em || 0)) {
-          saida.push({ id: t.id, dia, hora, tipo, minutos, instante: quando, evento });
+          saida.push({ id: t.id, dia, hora, tipo, prazoHoje: diaDoPrazo === dia && !!t.hora, instante: quando, evento });
         }
       }
     };
@@ -219,6 +221,8 @@
       }
       const mesmoHorario = t.hora === t.prazoHora && t.prazoData >= t.data;
       if (t.prazoData && t.prazoHora && !mesmoHorario) incluir(diaValido(t, t.prazoData), t.prazoHora, 'prazo');
+      // Sem horário nenhum, o prazo avisa uma vez, de manhã. Com horário na tarefa, ela já toca nesse dia e diz que é o prazo.
+      if (diaDoPrazo && !t.hora) incluir(diaDoPrazo, PRAZO_DO_DIA, t.cobrada ? 'cobrarNoDia' : 'prazoDoDia', [0]);
     } else if (t.hora) {
       for (let dia = primeiro; dia <= ultimo; dia = somarDias(dia, 1)) {
         if (ocorre(t, dia) && !feitas.has(idFeita(t.id, dia))) incluir(dia, t.hora, 'tarefa');
@@ -239,10 +243,12 @@
   }
 
   function textoAviso(aviso, agora) {
+    if (aviso.tipo === 'prazoDoDia') return 'O prazo é hoje';
+    if (aviso.tipo === 'cobrarNoDia') return 'Cobrar de novo hoje';
     const falta = Math.round((aviso.evento - agora) / MINUTO);
     const quando = falta > 1 ? `faltam ${falta} minutos` : falta === 1 ? 'falta 1 minuto' : falta === 0 ? 'é agora' : 'já passou do horário';
     const inicio = { cobrar: 'Cobrar de novo às', prazo: 'Prazo às', reuniao: 'Reunião às' }[aviso.tipo] || 'Às';
-    return `${inicio} ${aviso.hora}, ${quando}`;
+    return `${inicio} ${aviso.hora}, ${quando}${aviso.prazoHoje ? '. O prazo é hoje' : ''}`;
   }
 
   // ---- link da reunião ----

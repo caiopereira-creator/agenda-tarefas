@@ -342,7 +342,9 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         v.setPadding(dp(28), alto + dp(24), dp(28), baixo + dp(20));
 
         String tipo = a.getString("tipo");
-        TextView oque = texto(reuniao ? "Reunião" : Aviso.COBRAR.equals(tipo) ? "Cobrar de novo" : Aviso.PRAZO.equals(tipo) ? "Prazo" : "Tarefa", 18, true, apoio);
+        boolean cobrar = Aviso.COBRAR.equals(tipo) || Aviso.COBRAR_NO_DIA.equals(tipo);
+        boolean prazo = Aviso.PRAZO.equals(tipo) || Aviso.PRAZO_DO_DIA.equals(tipo);
+        TextView oque = texto(reuniao ? "Reunião" : cobrar ? "Cobrar de novo" : prazo ? "Prazo" : "Tarefa", 18, true, apoio);
         GradientDrawable cor = new GradientDrawable();
         cor.setShape(GradientDrawable.OVAL);
         cor.setColor(getColor(Notificador.cor(importancia)));
@@ -350,7 +352,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         oque.setCompoundDrawablesRelativeWithIntrinsicBounds(cor, null, null, null);
         oque.setCompoundDrawablePadding(dp(8));
         v.addView(oque);
-        TextView hora = texto(a.getString("hora"), juntos ? 56 : 88, true, tinta);
+        TextView hora = texto(noDia(a) ? "Hoje" : a.getString("hora"), juntos ? 56 : 88, true, tinta);
         hora.setLetterSpacing(-0.03f);
         hora.setIncludeFontPadding(false);
         v.addView(hora, comMargem(dp(4)));
@@ -358,9 +360,11 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         titulo.setMaxLines(juntos ? 3 : 6);
         titulo.setEllipsize(TextUtils.TruncateAt.END);
         v.addView(titulo, comMargem(dp(4)));
-        TextView falta = texto(textoFalta(a), 19, false, apoio);
-        faltas.put(id, falta);
-        v.addView(falta, comMargem(dp(8)));
+        if (!noDia(a)) {
+            TextView falta = texto(textoFalta(a), 19, false, apoio);
+            faltas.put(id, falta);
+            v.addView(falta, comMargem(dp(8)));
+        }
         String detalhe = Notificador.detalhe(a, "");
         if (!detalhe.isEmpty()) v.addView(texto(detalhe, 19, true, tinta), comMargem(dp(4)));
 
@@ -414,7 +418,14 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
 
     private static String textoFalta(Bundle a) {
         long falta = Math.round((a.getLong("evento") - System.currentTimeMillis()) / 60000.0);
-        return falta > 1 ? "Faltam " + falta + " minutos" : falta == 1 ? "Falta 1 minuto" : falta == 0 ? "É agora" : "Já passou do horário";
+        String quando = falta > 1 ? "Faltam " + falta + " minutos" : falta == 1 ? "Falta 1 minuto" : falta == 0 ? "É agora" : "Já passou do horário";
+        return quando + (a.getBoolean("prazoHoje") ? ". O prazo é hoje" : "");
+    }
+
+    /** Prazo ou cobrança que só tem o dia. */
+    private static boolean noDia(Bundle a) {
+        String tipo = a.getString("tipo");
+        return Aviso.PRAZO_DO_DIA.equals(tipo) || Aviso.COBRAR_NO_DIA.equals(tipo);
     }
 
     private TextView texto(String s, int tamanho, boolean forte, int cor) {

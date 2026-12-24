@@ -79,6 +79,7 @@ final class Sincronizador {
         try {
             boolean continuar = true;
             for (int i = 0; continuar && i < 30; i++) continuar = umaRodada(c);
+            entregarEndereco(c);
             situacao = "parado";
         } catch (ErroDoBanco | JSONException erro) {
             Log.w("Tarefas", "O banco não aceitou a sincronização", erro);
@@ -90,7 +91,26 @@ final class Sincronizador {
         Agendador.processar(c);
         Notificador.limparResolvidas(c);
         PrincipalActivity.avisarTela();
+        Chamado.pedirEndereco(c);
         return deuCerto;
+    }
+
+    /** Diz ao banco onde este celular quer ser chamado quando algo mudar no computador. */
+    private static void entregarEndereco(Context c) throws IOException, JSONException {
+        JSONObject pedido = new JSONObject();
+        synchronized (Armazem.TRAVA) {
+            JSONObject e = Armazem.abrir(c);
+            String token = Armazem.texto(e, "token");
+            if (token == null || !e.has("aviso") || e.optBoolean("avisoEntregue")) return;
+            pedido.put("p_token", token).put("p_endereco", e.getString("aviso"));
+        }
+        if (new JSONObject(chamar(c, "tarefas_avisar_em", pedido.toString())).has("erro")) return;
+        synchronized (Armazem.TRAVA) {
+            JSONObject e = Armazem.abrir(c);
+            if (!pedido.getString("p_token").equals(Armazem.texto(e, "token"))) return; // entrou de novo enquanto esperava
+            e.put("avisoEntregue", true);
+            Armazem.gravar(c);
+        }
     }
 
     private static boolean umaRodada(Context c) throws IOException, JSONException {
@@ -132,11 +152,13 @@ final class Sincronizador {
                 if (local != null && local.getLong("em") == x.getLong("em")) local.remove("sujo");
             }
             JSONArray chegou = resposta.getJSONArray("registros");
+            boolean primeiraVez = pedido.getLong("p_cursor") == 0;
             for (int i = 0; i < chegou.length(); i++) {
                 JSONObject x = chegou.getJSONObject(i);
                 JSONObject local = registros.optJSONObject(x.getString("id"));
                 if (local == null || x.getLong("em") > local.getLong("em")) {
                     registros.put(x.getString("id"), new JSONObject().put("dados", x.getJSONObject("dados")).put("em", x.getLong("em")));
+                    if (!primeiraVez) e.getJSONObject("novos").put(x.getString("id"), true);
                 }
             }
             e.put("cursor", Math.max(e.optLong("cursor"), resposta.getLong("cursor")));

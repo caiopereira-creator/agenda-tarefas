@@ -445,10 +445,29 @@
     $('#f-link-ajuda').textContent = link ? `${R.servicoDoLink(link)}. O botão Entrar abre direto.` : 'Sem link? Deixe vazio e escreva o local.';
 
     const pontual = !reuniao && frequencia === 'nao';
-    const hora = $('#f-hora').value || (pontual ? $('#f-prazo-hora').value : '');
-    const alarme = !hora ? (reuniao ? '' : 'Sem horário, não tem alarme.') : `Toca às ${antes(hora, 15)} e às ${antes(hora, 5)}${link ? ', com o botão Entrar' : ''}.`;
     const t = { categoria: $('#f-categoria').value };
-    $('#ficha-avisos').textContent = [pontual && caiEmFeriado(t, $('#f-data').value, 'A tarefa'), pontual && caiEmFeriado(t, $('#f-prazo-data').value, 'O prazo'), alarme].filter(Boolean).join(' ');
+    $('#ficha-avisos').textContent = [pontual && caiEmFeriado(t, $('#f-data').value, 'A tarefa'), pontual && caiEmFeriado(t, $('#f-prazo-data').value, 'O prazo'), quandoToca(link)].filter(Boolean).join(' ');
+  }
+  // "Toca hoje às 15:24, às 15:34 e às 15:39." Usa a mesma regra do alarme: só entra o que ainda vai tocar.
+  function quandoToca(link) {
+    const reuniao = ehReuniao();
+    const agora = Date.now();
+    const data = $('#f-data').value;
+    const frequencia = $('#f-frequencia').value;
+    const pontual = !reuniao && frequencia === 'nao';
+    const prazoHora = (pontual && $('#f-prazo-hora').value) || null;
+    const t = {
+      id: 'ficha', k: reuniao ? 'reuniao' : 'tarefa', tipo: pontual ? 'pontual' : 'recorrente', em: agora, data, hora: $('#f-hora').value || null, categoria: $('#f-categoria').value,
+      frequencia: frequencia === 'nao' ? null : frequencia, diasSemana: $$('#ficha [name=dia]:checked').map((c) => Number(c.value)), diaMes: Number($('#f-dia-mes').value) || 1,
+      prazoData: (pontual && ($('#f-prazo-data').value || (prazoHora && data))) || null, prazoHora,
+    };
+    if (!data) return '';
+    if (!t.hora && !t.prazoData) return reuniao ? '' : 'Sem horário, não tem alarme.';
+    const ultima = [data, t.prazoData || data, hoje].sort().pop();
+    const avisos = R.avisosEntre({ tarefas: reuniao ? [] : [t], reunioes: reuniao ? [t] : [], feitas: new Set() }, agora, R.instante(ultima, '23:59') + 45 * 24 * 60 * R.MINUTO);
+    const doPrazo = (a) => a.tipo.startsWith('prazo');
+    const frase = (comeco, lista, fim) => (lista.length ? `${comeco} ${t.frequencia ? '' : `${relativa(lista[0].dia)} `}${juntar(lista.filter((a) => a.evento === lista[0].evento).map((a) => `às ${R.horaDe(a.instante)}`))}${fim}.` : '');
+    return [frase('Toca', avisos.filter((a) => !doPrazo(a)), link ? ', com o botão Entrar' : ''), frase(t.hora ? 'No prazo, toca' : 'Toca', avisos.filter(doPrazo), '')].filter(Boolean).join(' ');
   }
   function caiEmFeriado(t, data, oque) { // "25/12 é feriado (Natal). A tarefa fica para sáb 26/12."
     const para = data && R.diaValido(t, data);
@@ -770,7 +789,7 @@
       secoes.push(el('section', null, el('h3', null, 'Avisos neste navegador'),
         el('p', { class: 'ajuda' }, barrado
           ? 'O navegador está bloqueando as notificações desta página. Libere no cadeado ao lado do endereço.'
-          : 'Avisa 15 e 5 minutos antes enquanto esta página estiver aberta. Com ela fechada, quem avisa é o celular.'),
+          : 'Avisa 15 e 5 minutos antes e na hora, enquanto esta página estiver aberta. Com ela fechada, quem avisa é o celular.'),
         barrado ? null : el('button', { onclick: () => ligarAvisos(!ligado) }, ligado ? 'Desligar avisos' : 'Ligar avisos')));
     }
     secoes.push(

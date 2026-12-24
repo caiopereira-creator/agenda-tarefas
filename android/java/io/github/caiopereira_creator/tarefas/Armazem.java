@@ -49,6 +49,8 @@ final class Armazem {
             if (!estado.has("registros")) estado.put("registros", new JSONObject());
             if (!estado.has("sonecas")) estado.put("sonecas", new JSONObject());
             if (!estado.has("tocando")) estado.put("tocando", new JSONObject());
+            if (!estado.has("novos")) estado.put("novos", new JSONObject());       // chegaram do computador e ainda não foram conferidos
+            if (!estado.has("avisados")) estado.put("avisados", new JSONObject()); // o último aviso de cada tarefa que já tocou aqui
             if (!estado.has("resumo")) estado.put("resumo", RESUMO_PADRAO);
             if (!estado.has("ultimo")) estado.put("ultimo", System.currentTimeMillis());
         } catch (JSONException erro) {

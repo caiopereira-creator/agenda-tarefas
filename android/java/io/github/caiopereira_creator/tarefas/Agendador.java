@@ -74,6 +74,18 @@ final class Agendador {
             if (a.evento > agora - TOLERANCIA) avisar.put(a.tarefa.id, a);
         }
 
+        // Acabou de chegar do computador: se um aviso venceu no caminho, toca agora em vez de se perder.
+        JSONObject avisados = e.getJSONObject("avisados");
+        for (String id : chaves(e.getJSONObject("novos"))) {
+            Tarefa t = Armazem.tarefa(e, id);
+            if (t == null) continue;
+            long desde = Math.max(avisados.optLong(id), agora - 2 * TOLERANCIA - 5 * Planejador.MINUTO);
+            for (Aviso a : Planejador.avisosEntre(Collections.singletonList(t), feitas, desde, ate, zona)) {
+                if (a.evento > agora - TOLERANCIA) avisar.put(id, a);
+            }
+        }
+        e.put("novos", new JSONObject());
+
         JSONObject sonecas = e.getJSONObject("sonecas");
         for (String id : chaves(sonecas)) {
             JSONObject s = sonecas.getJSONObject(id);
@@ -87,7 +99,7 @@ final class Agendador {
                 avisar.remove(id); // adiada: fica quieta até lá
             } else {
                 sonecas.remove(id);
-                avisar.put(id, new Aviso(t, dia, LocalTime.parse(s.getString("hora")), s.getString("tipo"), quando, s.getLong("evento")));
+                avisar.put(id, new Aviso(t, dia, LocalTime.parse(s.getString("hora")), s.getString("tipo"), s.optBoolean("prazoHoje"), quando, s.getLong("evento")));
             }
         }
 
@@ -95,7 +107,7 @@ final class Agendador {
             e.remove("teste");
             LocalTime daquiA15 = Instant.ofEpochMilli(agora + 15 * Planejador.MINUTO).atZone(zona).toLocalTime().truncatedTo(ChronoUnit.MINUTES);
             Tarefa t = Tarefa.deTeste(Planejador.dataDe(agora, zona), daquiA15);
-            avisar.put(t.id, new Aviso(t, t.data, daquiA15, Aviso.TAREFA, agora, agora + 15 * Planejador.MINUTO));
+            avisar.put(t.id, new Aviso(t, t.data, daquiA15, Aviso.TAREFA, false, agora, agora + 15 * Planejador.MINUTO));
         }
 
         JSONObject tocando = e.getJSONObject("tocando");
@@ -104,7 +116,11 @@ final class Agendador {
         Collections.sort(fila, new Comparator<Aviso>() {
             @Override public int compare(Aviso a, Aviso b) { return Integer.compare(a.tarefa.peso(), b.tarefa.peso()); }
         });
-        for (Aviso a : fila) tocando.put(a.tarefa.id, agora + (a.tarefa.alta() ? TOQUE_ALTA : TOQUE_OUTRAS));
+        for (String id : chaves(avisados)) if (avisados.getLong(id) < agora - Planejador.DIA) avisados.remove(id);
+        for (Aviso a : fila) {
+            avisados.put(a.tarefa.id, a.instante);
+            tocando.put(a.tarefa.id, agora + (a.tarefa.alta() ? TOQUE_ALTA : TOQUE_OUTRAS));
+        }
         boolean appToca = !fila.isEmpty() && SomService.tocar(c, fimDoToque(tocando));
         for (Aviso a : fila) Notificador.avisar(c, a, Armazem.nome(e, a.tarefa.responsavel), agora, appToca);
         for (String id : chaves(tocando)) {

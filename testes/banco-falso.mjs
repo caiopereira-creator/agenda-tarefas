@@ -1,5 +1,11 @@
 // Imita as funções de banco/tarefas.sql na memória, para testar o APK sem tocar no banco de verdade.
+import fs from 'node:fs';
 import http from 'node:http';
+import { chamar } from '../banco/tarefas-avisar/chamar.mjs';
+
+// Só serve para chamar o Android emulado: quem recebe os avisos de verdade tem outra chave, que não sai do banco.
+const CHAVE = JSON.parse(fs.readFileSync(new URL('./chave-de-teste.json', import.meta.url)));
+const enderecos = new Map(); // sessão → endereço
 
 const conta = { usuario: null, senha: null };
 const sessoes = new Set();
@@ -16,7 +22,9 @@ const FUNCOES = {
     return abrir();
   },
   tarefas_entrar: ({ p_usuario, p_senha }) => (p_usuario.toLowerCase() === conta.usuario && p_senha === conta.senha ? abrir() : { erro: 'acesso_negado' }),
-  tarefas_sair: ({ p_token }) => { sessoes.delete(p_token); return { ok: true }; },
+  tarefas_sair: ({ p_token }) => { sessoes.delete(p_token); enderecos.delete(p_token); return { ok: true }; },
+  tarefas_avisar_em: ({ p_token, p_endereco }) => { if (!sessoes.has(p_token)) return { erro: 'sessao_invalida' }; enderecos.set(p_token, p_endereco); return { ok: true }; },
+  'tarefas-avisar': async ({ token, urgente }) => ({ avisados: await Promise.all([...enderecos].filter(([s]) => s !== token).map(([, endereco]) => chamar(endereco, CHAVE, urgente))) }),
   tarefas_sincronizar: ({ p_token, p_cursor, p_mudancas }) => {
     if (!sessoes.has(p_token)) return { erro: 'sessao_invalida' };
     for (const m of p_mudancas) {
@@ -32,5 +40,5 @@ http.createServer(async (pedido, resposta) => {
   for await (const parte of pedido) corpo += parte;
   const f = FUNCOES[pedido.url.split('/').pop()];
   resposta.writeHead(f ? 200 : 404, { 'Content-Type': 'application/json' });
-  resposta.end(f ? JSON.stringify(f(JSON.parse(corpo || '{}'))) : '');
+  resposta.end(f ? JSON.stringify(await f(JSON.parse(corpo || '{}'))) : '');
 }).listen(8787, '0.0.0.0', () => console.log('banco falso na porta 8787'));

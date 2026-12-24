@@ -20,7 +20,8 @@ cp -r ../web/index.html ../web/estilo.css ../web/*.js ../web/icones "$t/assets/w
 rm "$t/assets/web/sw.js"
 cp AndroidManifest.xml "$t/AndroidManifest.xml"
 if [[ -n "$teste" ]]; then
-  echo "const CONFIG = { url: '$teste', chave: 'teste' };" > "$t/assets/web/config.js"
+  aviso=$(sed -n 's/.*"publica": "\([^"]*\)".*/\1/p' ../testes/chave-de-teste.json)
+  echo "const CONFIG = { url: '$teste', chave: 'teste', aviso: '$aviso' };" > "$t/assets/web/config.js"
   sed -i 's/usesCleartextTraffic="false"/usesCleartextTraffic="true"/' "$t/AndroidManifest.xml"
 fi
 

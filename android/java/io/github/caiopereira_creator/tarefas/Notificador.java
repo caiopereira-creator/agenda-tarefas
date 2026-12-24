@@ -86,6 +86,7 @@ final class Notificador {
         dados.putString("dia", a.dia.toString());
         dados.putString("hora", a.hora.toString());
         dados.putString("tipo", a.tipo);
+        dados.putBoolean("prazoHoje", a.prazoHoje);
         dados.putLong("evento", a.evento);
         dados.putString("titulo", t.titulo);
         dados.putString("importancia", t.importancia);

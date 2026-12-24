@@ -1,0 +1,14 @@
+{
+  "publica": "BBmZNvjgz8hP-VuqNzKp2OfkPq2x79E5mwUJ9cz4XvaPOAz_VGpKkb3OZGApu9MQmm1rnS3BKf9Q__PzbYT0hao",
+  "privada": {
+    "key_ops": [
+      "sign"
+    ],
+    "ext": true,
+    "kty": "EC",
+    "x": "GZk2-ODPyE_5W6o3MqnY5-Q-rbHv0TmbBQn1zPhe9o8",
+    "y": "OAz_VGpKkb3OZGApu9MQmm1rnS3BKf9Q__PzbYT0hao",
+    "crv": "P-256",
+    "d": "5cs9oWSTMZGnsNWpcp8Hwk63-nfTwLpEfN54XSADHAg"
+  }
+}

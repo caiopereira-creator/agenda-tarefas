@@ -18,7 +18,9 @@ import java.util.Set;
 final class Planejador {
     static final long MINUTO = 60_000L;
     static final long DIA = 86_400_000L;
-    private static final int[] ANTECEDENCIAS = {15, 5};
+    private static final int[] ANTECEDENCIAS = {15, 5, 0};
+    private static final int[] NA_HORA = {0};
+    private static final LocalTime PRAZO_DO_DIA = LocalTime.of(8, 0);
 
     private Planejador() {}
 
@@ -98,28 +100,39 @@ final class Planejador {
                 // Pontual não concluída passa para o dia seguinte no mesmo horário, então avisa todo dia até concluir.
                 String tipo = t.cobrada ? Aviso.COBRAR : Aviso.TAREFA;
                 for (LocalDate d = primeiro; !d.isAfter(ultimo); d = d.plusDays(1)) {
-                    if (!pula(t, d)) incluir(saida, t, d, t.hora, tipo, de, ate, zona);
+                    if (!pula(t, d)) incluir(saida, t, d, t.hora, tipo, ANTECEDENCIAS, de, ate, zona);
                 }
             }
             boolean mesmoHorario = t.prazoHora != null && t.prazoHora.equals(t.hora)
                     && t.prazoData != null && !t.prazoData.isBefore(t.data);
             if (t.prazoData != null && t.prazoHora != null && !mesmoHorario) {
-                incluir(saida, t, diaValido(t, t.prazoData), t.prazoHora, Aviso.PRAZO, de, ate, zona);
+                incluir(saida, t, diaValido(t, t.prazoData), t.prazoHora, Aviso.PRAZO, ANTECEDENCIAS, de, ate, zona);
+            }
+            // Sem horário nenhum, o prazo avisa uma vez, de manhã. Com horário na tarefa, ela já toca nesse dia e diz que é o prazo.
+            LocalDate diaDoPrazo = diaDoPrazo(t);
+            if (diaDoPrazo != null && t.hora == null) {
+                incluir(saida, t, diaDoPrazo, PRAZO_DO_DIA, t.cobrada ? Aviso.COBRAR_NO_DIA : Aviso.PRAZO_DO_DIA, NA_HORA, de, ate, zona);
             }
         } else if (t.hora != null) {
             String tipo = t.reuniao ? Aviso.REUNIAO : Aviso.TAREFA;
             for (LocalDate d = primeiro; !d.isAfter(ultimo); d = d.plusDays(1)) {
-                if (ocorre(t, d) && !feitas.contains(idFeita(t.id, d))) incluir(saida, t, d, t.hora, tipo, de, ate, zona);
+                if (ocorre(t, d) && !feitas.contains(idFeita(t.id, d))) incluir(saida, t, d, t.hora, tipo, ANTECEDENCIAS, de, ate, zona);
             }
         }
     }
 
-    private static void incluir(List<Aviso> saida, Tarefa t, LocalDate dia, LocalTime hora, String tipo, long de, long ate, ZoneId zona) {
+    /** O dia do prazo que não tem horário, ou null. */
+    private static LocalDate diaDoPrazo(Tarefa t) {
+        return t.prazoData == null || t.prazoHora != null ? null : diaValido(t, t.prazoData);
+    }
+
+    private static void incluir(List<Aviso> saida, Tarefa t, LocalDate dia, LocalTime hora, String tipo, int[] antecedencias, long de, long ate, ZoneId zona) {
         long evento = instante(dia, hora, zona);
-        for (int minutos : ANTECEDENCIAS) {
+        boolean prazoHoje = t.hora != null && dia.equals(diaDoPrazo(t));
+        for (int minutos : antecedencias) {
             long quando = evento - minutos * MINUTO;
             // Aviso de antes da última mudança na tarefa não vale: ela foi criada ou alterada depois dele.
-            if (quando > de && quando <= ate && quando > t.em) saida.add(new Aviso(t, dia, hora, tipo, quando, evento));
+            if (quando > de && quando <= ate && quando > t.em) saida.add(new Aviso(t, dia, hora, tipo, prazoHoje, quando, evento));
         }
     }
 }

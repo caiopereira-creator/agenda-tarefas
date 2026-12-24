@@ -27,10 +27,10 @@ final class Ponte {
     }
 
     @JavascriptInterface
-    public void configurar(String url, String chave) {
+    public void configurar(String url, String chave, String avisoChave) {
         synchronized (Armazem.TRAVA) {
             try {
-                Armazem.abrir(c).put("url", url).put("chave", chave);
+                Armazem.abrir(c).put("url", url).put("chave", chave).put("avisoChave", avisoChave);
                 Armazem.gravar(c);
             } catch (JSONException erro) {
                 Log.e("Tarefas", "configurar", erro);
@@ -119,6 +119,7 @@ final class Ponte {
                 String resumo = e.optString("resumo");
                 if (antes == null && !resumo.isEmpty() && !LocalTime.parse(resumo).isAfter(LocalTime.now())) e.put("resumoDia", LocalDate.now().toString());
                 e.put("token", token).put("usuario", usuario).put("cursor", 0);
+                e.remove("avisoEntregue");
                 Armazem.gravar(c);
             } catch (JSONException erro) {
                 Log.e("Tarefas", "abrirSessao", erro);

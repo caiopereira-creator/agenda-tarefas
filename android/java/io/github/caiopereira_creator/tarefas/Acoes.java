@@ -51,7 +51,7 @@ final class Acoes {
                 else e.getJSONObject("sonecas").put(id, new JSONObject()
                         .put("quando", agora + Agendador.SONECA).put("criada", agora)
                         .put("dia", aviso.getString("dia")).put("hora", aviso.getString("hora"))
-                        .put("tipo", aviso.getString("tipo")).put("evento", aviso.getLong("evento")));
+                        .put("tipo", aviso.getString("tipo")).put("prazoHoje", aviso.getBoolean("prazoHoje")).put("evento", aviso.getLong("evento")));
                 e.getJSONObject("tocando").remove(id);
                 Armazem.gravar(c);
             } catch (JSONException erro) {
