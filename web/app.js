@@ -254,7 +254,7 @@
     return el('section', { class: `sem-horario${soltasAbertas ? ' aberta' : ''}` },
       el('div', { class: 'cabeca' }, el('h2', null, 'Sem horário'),
         el('button', { class: 'ver-mais', 'data-foco': 'soltas', hidden: true, onclick: () => { soltasAbertas = !soltasAbertas; desenhar(); } })),
-      el('ul', { class: 'soltas' }, ordem.map((i) => el('li', { class: `solta ${i.t.importancia}${i.feita ? ' feita' : ''}` }, caixinha(i),
+      el('ul', { class: 'soltas', 'data-chave': `soltas|${dia}` }, ordem.map((i) => el('li', { class: `solta ${i.t.importancia}${i.feita ? ' feita' : ''}` }, caixinha(i),
         el('button', { class: 'corpo', 'data-foco': `c|${i.t.id}|${i.dia}`, onclick: () => abrirFicha(i.t, i.dia) },
           el('span', { class: 'titulo' }, i.t.titulo), nomeDe(i.t) ? el('span', { class: 'quem' }, nomeDe(i.t)) : null)))));
   }
@@ -464,19 +464,30 @@
   }
 
   // ---- desenhar ----
-  let chaveDaRolagem = null;
+  let desenhado = null; // o que está na tela: sem mudança, não refaz (a sincronização passa por aqui a cada minuto)
+  let irParaAgora = false;
   function desenhar() {
     const virou = R.dataDe(Date.now());
     if (dia === hoje) dia = virou; // quem estava em hoje continua em hoje depois da meia-noite
     hoje = virou;
     $('#entrada').hidden = Dados.dentro;
     $('#app').hidden = !Dados.dentro;
-    if (!Dados.dentro) { mostrarEntrada(); return; }
+    if (!Dados.dentro) { desenhado = null; mostrarEntrada(); return; }
     entradaPronta = false;
 
+    const problema = Dados.situacao === 'sem_internet' || Dados.situacao === 'erro';
+    $('#sincronia').hidden = !problema;
+    $('#sincronia').textContent = problema ? textoSincronia() : '';
+    if ($('#ajustes').open) desenharAjustes();
+
+    const { tarefas, reunioes, pessoas, feitas } = Dados.listas();
+    const novo = JSON.stringify([tela, visao, dia, categoria, escondidos, soltasAbertas, pessoaAberta, grande.matches, Dados.permissoes, R.horaDe(Date.now()), hoje, tarefas, reunioes, pessoas, [...feitas]]);
+    if (novo === desenhado && !irParaAgora) return;
+    desenhado = novo;
+
     const foco = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.foco : null;
-    const antiga = $('.rolagem');
-    const altura = antiga ? antiga.scrollTop : 0;
+    const alturas = {};
+    $$('[data-chave]').forEach((n) => { alturas[n.dataset.chave] = n.scrollTop; });
 
     const TELAS = {
       agenda: () => [topoAgenda(), [faltaLiberar(), visao === 'dia' ? agendaDoDia() : grande.matches ? semanaNoComputador() : semanaNoCelular()]],
@@ -491,22 +502,18 @@
     $('#nova').hidden = tela === 'responsaveis';
     encolherSoltas();
 
-    const nova = $('.rolagem');
-    if (nova) {
-      nova.scrollTop = nova.dataset.chave === chaveDaRolagem ? altura : Number(nova.dataset.abre || 0);
-      chaveDaRolagem = nova.dataset.chave;
-    }
+    $$('[data-chave]').forEach((n) => {
+      const antes = irParaAgora ? null : alturas[n.dataset.chave];
+      n.scrollTop = antes == null ? Number(n.dataset.abre || 0) : antes;
+    });
+    irParaAgora = false;
     if (foco) {
       const no = $$('[data-foco]').find((n) => n.dataset.foco === foco);
       if (no) no.focus({ preventScroll: true });
     }
-    const problema = Dados.situacao === 'sem_internet' || Dados.situacao === 'erro';
-    $('#sincronia').hidden = !problema;
-    $('#sincronia').textContent = problema ? textoSincronia() : '';
     $$('.abas button').forEach((b) => (b.dataset.tela === tela ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
     $('#mostrar').hidden = tela !== 'agenda';
     $$('#mostrar input').forEach((c) => { c.checked = !escondidos.includes(c.value); });
-    if ($('#ajustes').open) desenharAjustes();
   }
 
   // ---- ficha: tarefa ou reunião ----
@@ -956,7 +963,7 @@
 
   // ---- ligar tudo ----
   $$('.abas button').forEach((b) => b.addEventListener('click', () => {
-    if (tela === 'agenda' && b.dataset.tela === 'agenda') { dia = hoje; chaveDaRolagem = null; }
+    if (tela === 'agenda' && b.dataset.tela === 'agenda') { dia = hoje; irParaAgora = true; }
     tela = b.dataset.tela;
     desenhar();
   }));
