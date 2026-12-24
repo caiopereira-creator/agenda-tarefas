@@ -13,7 +13,7 @@ on:
         description: Versões do Android (30 é a 11, 36 é a 16)
         default: '[30, 34, 35, 36]'
       parte:
-        description: Parte do teste (tudo ou chamado)
+        description: Parte do teste (tudo, chamado ou toques)
         default: tudo
 
 concurrency:
@@ -47,6 +47,7 @@ jobs:
         run: node --test testes/*.test.js
 
   site:
+    if: github.ref == 'refs/heads/main' # os testes de outra branch não mudam o que está no ar
     needs: fonte
     runs-on: ubuntu-latest
     permissions:
