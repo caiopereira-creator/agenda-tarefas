@@ -18,6 +18,7 @@
   const NA_HORA = [0];
   const MANHA = '08:00'; // quando avisar do que só tem o dia
   const PESO = { alta: 0, media: 1, baixa: 2 };
+  const pesoDe = (t) => (t.k === 'reuniao' ? 0 : PESO[t.importancia]); // reunião não tem importância: vem primeiro
 
   const dois = (n) => String(n).padStart(2, '0');
 
@@ -154,7 +155,7 @@
       if (!b.hora) return -1;
       return a.hora < b.hora ? -1 : 1;
     }
-    return PESO[a.t.importancia] - PESO[b.t.importancia] || (a.t.criadaEm || 0) - (b.t.criadaEm || 0);
+    return pesoDe(a.t) - pesoDe(b.t) || (a.t.criadaEm || 0) - (b.t.criadaEm || 0);
   }
 
   // Tudo o que aparece num dia: tarefas e reuniões, com horário primeiro.
@@ -305,7 +306,7 @@
   }
 
   return {
-    MINUTO, PESO, somarDias, diferencaDias, diaDaSemana, ultimoDiaDoMes, dataDe, horaDe, instante,
+    MINUTO, somarDias, diferencaDias, diaDaSemana, ultimoDiaDoMes, dataDe, horaDe, instante,
     feriado, diaValido, situacao, devendoDesde, vezesCobrada, cobrar, idFeita, repete, ocorre, ultimasOcorrencias, minutos, horaMais, agendaDoDia, tarefasDoDia,
     abertasPorPessoa, avisosEntre, proximoAviso, toqueDe, textoAviso, lerLink, servicoDoLink, lerAnotacao,
   };

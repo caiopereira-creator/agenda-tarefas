@@ -244,7 +244,7 @@ dialog h2 { font-size: 22px; line-height: 28px; font-weight: 700; outline: 0; }
 .prazo .horario input { font-size: 17px; }
 .prazo .ajuda { margin-top: 8px; }
 .linhas-opcao { border: 1px solid var(--contorno); border-radius: 18px; overflow: hidden; }
-.linhas-opcao > * + * { border-top: 1px solid var(--linha); }
+.linhas-opcao > * { margin-top: -1px; border-top: 1px solid var(--linha); } /* a linha do primeiro à vista fica escondida na borda da caixa */
 .linha-opcao { display: flex; align-items: center; min-height: 54px; padding: 0 8px 0 14px; color: var(--apoio); font-size: 16px; }
 .linha-opcao select { flex: 1; min-width: 0; height: 52px; margin-left: 12px; color: var(--tinta); font-weight: 700; text-align: right; text-align-last: right; }
 .linha-opcao.alta, .linha-opcao.media, .linha-opcao.baixa { background: linear-gradient(90deg, var(--cor), var(--cor)) left center / 5px 100% no-repeat; }

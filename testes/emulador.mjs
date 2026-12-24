@@ -139,8 +139,9 @@ const doComputador = async (id, em, dados) => {
   await espera(() => (estado().registros[id] || {}).em === em, 40, 'chegar no celular'); return `${((Date.now() - comecou) / 1000).toFixed(1)} s`;
 };
 const as = (hora) => Date.parse(`2026-12-24T${hora}-03:00`);
-await passo('o Google dá ao celular o endereço para ser chamado', async () => {
-  await espera(async () => { if (estado().avisoEntregue) return true; tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); await dorme(10); return estado().avisoEntregue; }, 300, 'receber e entregar o endereço'); return `${estado().aviso.slice(0, 44)}...`;
+await passo('o Google dá ao celular o endereço para ser chamado', async () => { // com o emulador recém-ligado, ele demora a aceitar
+  for (let i = 1; !estado().avisoEntregue; i++) { confere(i < 30, `o Google não deu o endereço: ${estado().avisoErro}`); await dorme(10); if (i % 2 === 0) tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); }
+  const direto = adb('logcat', '-d', '-v', 'raw', '-s', 'Tarefas:I').includes('recebido na conversa'); return `${estado().aviso.slice(0, 44)}..., ${direto ? 'na conversa com o Google Play' : 'pelo aviso'}`;
 }, 'chamado');
 await passo('anotada no computador 3 minutos antes, com o app fechado: chega em segundos e toca na hora', async () => {
   sh('input keyevent KEYCODE_HOME'); await relogio('2026-12-24 08:32:00'); const demorou = await doComputador('pc-1', as('08:32:02'), { titulo: 'Teste do computador', hora: '08:35' }); confere(!notificacoes().some((x) => x.titulo.includes('Teste do computador')), 'tocou antes da hora');

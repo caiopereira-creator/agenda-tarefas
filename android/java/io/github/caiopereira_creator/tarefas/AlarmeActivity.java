@@ -367,12 +367,14 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         boolean prazo = Aviso.PRAZO.equals(tipo) || Aviso.PRAZO_DO_DIA.equals(tipo);
         String quando = noDia(a) ? "Hoje" : a.getString("hora");
         TextView oque = texto((reuniao ? "Reunião" : cobrar ? "Cobrar de novo" : prazo ? "Prazo" : "Tarefa") + (aperto < 2 ? "" : noDia(a) ? " hoje" : " às " + quando), aperto == 2 ? 16 : 18, true, apoio);
-        GradientDrawable cor = new GradientDrawable();
-        cor.setShape(GradientDrawable.OVAL);
-        cor.setColor(getColor(Notificador.cor(importancia)));
-        cor.setSize(dp(16), dp(16));
-        oque.setCompoundDrawablesRelativeWithIntrinsicBounds(cor, null, null, null);
-        oque.setCompoundDrawablePadding(dp(8));
+        if (!reuniao) {
+            GradientDrawable cor = new GradientDrawable();
+            cor.setShape(GradientDrawable.OVAL);
+            cor.setColor(getColor(Notificador.cor(importancia)));
+            cor.setSize(dp(16), dp(16));
+            oque.setCompoundDrawablesRelativeWithIntrinsicBounds(cor, null, null, null);
+            oque.setCompoundDrawablePadding(dp(8));
+        }
         v.addView(oque);
         if (aperto < 2) {
             TextView hora = texto(quando, aperto == 0 ? 88 : 56, true, tinta);

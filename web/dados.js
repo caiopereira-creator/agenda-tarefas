@@ -245,6 +245,8 @@ const Dados = (() => {
     definirResumo: (hora) => { nativo.definirResumo(hora); estado = ler(); },
     liberar: (qual) => nativo.liberar(qual),
     jaLiberei: (qual) => { nativo.confirmar(qual); estado = ler(); avisar(); },
+    get versao() { return estado.versao; },
+    get chamado() { return estado.chamado; }, // "ok" ou o motivo de o computador ainda não conseguir chamar este celular
     get toques() { return estado.toques || {}; }, // os sons escolhidos: { reuniao: { nome }, importante: { nome } }
     trocarToque: (qual) => nativo.trocarToque(qual),
     toquePadrao: (qual) => { nativo.toquePadrao(qual); estado = ler(); },

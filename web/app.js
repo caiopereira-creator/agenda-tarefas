@@ -9,7 +9,7 @@
   const CURTO = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
   const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   const IMPORTANCIA = { alta: 'alta', media: 'média', baixa: 'baixa' };
-  const SINAL = { alta: '🔴', media: '🟡', baixa: '🟢' };
+  const SINAL = { alta: '🔴', media: '🟡', baixa: '🟢' }; // a reunião é 🟣
 
   if (/Android/.test(navigator.userAgent)) document.documentElement.classList.add('android');
   const grande = window.matchMedia('(min-width: 900px)'); // computador: a lista vira colunas e a semana, quadro
@@ -515,7 +515,7 @@
     $('#f-link').value = base.link || '';
     $('#f-local').value = base.local || '';
     preencherResponsaveis(base.responsavel);
-    $('#f-importancia').value = base.importancia;
+    $('#f-importancia').value = base.importancia || 'media';
     $('#f-categoria').value = base.categoria;
     $('#f-frequencia').value = base.frequencia || 'nao';
     escolherDia(novo ? (tela === 'dia' && dia > hoje ? dia : hoje) : t.k === 'tarefa' && t.tipo === 'pontual' ? R.situacao(t, hoje).data : t.data);
@@ -573,12 +573,14 @@
     const fim = $('#f-fim').value;
     if (!hora) return erro('Escolha o horário em que a reunião começa.', '#f-hora');
     if (!fim || fim <= hora) return erro('O fim precisa ser depois do começo.', '#f-fim');
+    delete d.importancia; // reunião não tem
     const link = R.lerLink($('#f-link').value);
     if (!link && $('#f-link').value.trim()) return erro('Não reconheci o link. Cole o endereço que começa com https://', '#f-link');
     return Object.assign(d, rep, { data, hora, fim, link, local: $('#f-local').value.trim() || null });
   }
 
   function lerTarefa(d, rep, data, erro) {
+    d.importancia = $('#f-importancia').value;
     d.hora = $('#f-hora').value || null;
     const era = editando && editando.tipo;
     d.tipo = rep.frequencia ? 'recorrente' : 'pontual';
@@ -625,7 +627,7 @@
     const rep = lerRepeticao(erro);
     if (!rep) return;
     const d = Object.assign(editando ? dadosDe(editando) : { k: reuniao ? 'reuniao' : 'tarefa', criadaEm: Date.now() },
-      { titulo, importancia: $('#f-importancia').value, categoria: $('#f-categoria').value });
+      { titulo, categoria: $('#f-categoria').value });
     if (!(reuniao ? lerReuniao : lerTarefa)(d, rep, data, erro)) return;
 
     const id = editando ? editando.id : novoId();
@@ -806,14 +808,18 @@
     }
     secoes.push(
       el('section', null, el('h3', null, 'Sincronização'),
-        el('p', { class: 'ajuda' }, textoSincronia()), el('button', { onclick: () => Dados.sincronizar() }, 'Sincronizar agora')),
+        el('p', { class: 'ajuda' }, textoSincronia()),
+        Dados.nativo ? el('p', { class: 'ajuda' }, Dados.chamado === 'ok' ? 'O que você anota no computador chega aqui em segundos, com o app fechado.'
+          : `O computador ainda não consegue chamar este celular (${Dados.chamado}). Com o app fechado, as novidades chegam a cada 15 minutos.`) : null,
+        el('button', { onclick: () => Dados.sincronizar() }, 'Sincronizar agora')),
       el('section', null, el('h3', null, `Usuário ${Dados.usuario || ''}`),
         saindo ? el('p', { class: 'ajuda' }, Dados.faltaEnviar
           ? 'Há anotações que ainda não foram sincronizadas. Se sair agora, elas se perdem.'
           : 'As anotações saem deste aparelho e continuam guardadas no banco.') : null,
         el('div', { class: 'acoes' },
           el('button', { onclick: () => { if (saindo) { $('#ajustes').close(); Dados.sair(); } else { saindo = true; desenharAjustes(); } } }, saindo ? 'Sair mesmo assim' : 'Sair'),
-          saindo ? el('button', { onclick: () => { saindo = false; desenharAjustes(); } }, 'Ficar') : null)),
+          saindo ? el('button', { onclick: () => { saindo = false; desenharAjustes(); } }, 'Ficar') : null),
+        Dados.nativo ? el('p', { class: 'ajuda' }, `Versão ${Dados.versao}`) : null),
       el('button', { class: 'principal', onclick: () => $('#ajustes').close() }, 'Fechar'));
     trocar(corpo, secoes);
   }
@@ -924,7 +930,7 @@
     for (const a of avisos) {
       const t = achar(a.id);
       const link = R.lerLink(t.link);
-      registro.showNotification(`${SINAL[t.importancia]} ${t.titulo}`, {
+      registro.showNotification(`${t.k === 'reuniao' ? '🟣' : SINAL[t.importancia]} ${t.titulo}`, {
         body: R.textoAviso(a, agora) + (nomeDe(t) ? `. Responsável: ${nomeDe(t)}` : ''), tag: a.id, renotify: true, requireInteraction: R.toqueDe(t) !== 'rapido', silent: tocou || como === 'mudo',
         icon: 'icones/icone-192.png', badge: 'icones/aviso-96.png', data: Object.assign({ link }, a),
         actions: [link ? { action: 'entrar', title: 'Entrar' } : { action: 'concluir', title: 'Concluir' }, { action: 'adiar', title: 'Adiar 10 min' }],

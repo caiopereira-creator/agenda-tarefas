@@ -262,3 +262,9 @@ test('cobrar conta as vezes e não apaga desde quando está devendo', () => {
   assert.equal(depois.cobrancas, 2); assert.equal(depois.devendoDesde, '2026-12-24'); assert.equal(R.devendoDesde(depois, '2026-12-27', '08:00'), '2026-12-24');
   assert.equal(R.vezesCobrada({ cobrada: true }), 1); assert.equal(R.vezesCobrada({}), 0); // cobradas antes de existir a conta
 });
+
+test('reunião não tem importância: toca sempre o toque dela e vem primeiro no mesmo horário', () => {
+  assert.deepEqual([{ k: 'reuniao' }, { k: 'reuniao', importancia: 'baixa' }, pontual(), pontual({ importancia: 'media' })].map(R.toqueDe), ['reuniao', 'reuniao', 'importante', 'rapido']);
+  const e = estado([pontual({ id: 'm', hora: '10:00', importancia: 'media', criadaEm: 1 }), pontual({ id: 'a', hora: '10:00', criadaEm: 2 })]); e.reunioes = [{ id: 'r', k: 'reuniao', titulo: 'R', data: '2026-12-24', hora: '10:00', fim: '11:00', categoria: 'sirtec', criadaEm: 1 }];
+  assert.deepEqual(R.agendaDoDia(e, '2026-12-24', '2026-12-24').map((i) => i.t.id), ['r', 'a', 'm']);
+});

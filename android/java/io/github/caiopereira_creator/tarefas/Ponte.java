@@ -36,6 +36,7 @@ final class Ponte {
                 Log.e("Tarefas", "configurar", erro);
             }
         }
+        Chamado.pedirEndereco(c); // na primeira vez que esta versão abre, a chave só chega aqui
     }
 
     @JavascriptInterface
@@ -50,6 +51,8 @@ final class Ponte {
                         .put("ultimaSync", e.optLong("ultimaSync"))
                         .put("situacao", Sincronizador.situacao)
                         .put("resumo", e.optString("resumo"))
+                        .put("chamado", Chamado.situacao(e))
+                        .put("versao", Sincronizador.versao(c))
                         .put("toques", e.has("toques") ? e.getJSONObject("toques") : new JSONObject())
                         .put("permissoes", new JSONObject()
                                 .put("notificacoes", PrincipalActivity.notificacoesLiberadas(c))

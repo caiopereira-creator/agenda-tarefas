@@ -1,6 +1,8 @@
 package io.github.caiopereira_creator.tarefas;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -37,10 +39,12 @@ final class Sincronizador {
     static String chamar(Context c, String funcao, String corpo) throws IOException {
         String url;
         String chave;
+        String quem;
         synchronized (Armazem.TRAVA) {
             JSONObject e = Armazem.abrir(c);
             url = e.optString("url");
             chave = e.optString("chave");
+            quem = "MinhasTarefas/" + versao(c) + " (Android " + Build.VERSION.SDK_INT + "; " + Build.MODEL + "; chamado: " + Chamado.situacao(e) + ")";
         }
         HttpURLConnection h = (HttpURLConnection) new URL(url + "/rest/v1/rpc/" + funcao).openConnection();
         try {
@@ -48,6 +52,7 @@ final class Sincronizador {
             h.setConnectTimeout(15_000);
             h.setReadTimeout(20_000);
             h.setDoOutput(true);
+            h.setRequestProperty("User-Agent", quem.replaceAll("[^ -~]", "?")); // aparece no registro do banco, para achar problema a distância
             h.setRequestProperty("apikey", chave);
             h.setRequestProperty("Content-Type", "application/json");
             try (OutputStream o = h.getOutputStream()) {
@@ -63,6 +68,14 @@ final class Sincronizador {
             }
         } finally {
             h.disconnect();
+        }
+    }
+
+    static int versao(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode;
+        } catch (PackageManager.NameNotFoundException erro) {
+            throw new IllegalStateException(erro);
         }
     }
 

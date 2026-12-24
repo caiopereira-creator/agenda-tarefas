@@ -12,7 +12,7 @@ final class Tarefa {
     String id;
     long em;
     String titulo;
-    String importancia;
+    String importancia; // só de tarefa: reunião não tem
     boolean pessoal;
     boolean reuniao;
     boolean recorrente;
@@ -87,14 +87,15 @@ final class Tarefa {
     }
 
     boolean alta() {
-        return "alta".equals(importancia);
+        return !reuniao && "alta".equals(importancia);
     }
 
     int peso() {
-        return alta() ? 0 : "media".equals(importancia) ? 1 : 2;
+        return reuniao || alta() ? 0 : "media".equals(importancia) ? 1 : 2;
     }
 
     String sinal() {
+        if (reuniao) return "\uD83D\uDFE3"; // 🟣
         return alta() ? "\uD83D\uDD34" : "media".equals(importancia) ? "\uD83D\uDFE1" : "\uD83D\uDFE2"; // 🔴 🟡 🟢
     }
 }
