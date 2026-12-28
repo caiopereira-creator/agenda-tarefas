@@ -67,20 +67,24 @@ public final class PrincipalActivity extends Activity {
 
     private void atender(Intent i) {
         if (ANOTAR.equals(i.getAction())) {
+            telas.web.requestFocus();
             telas.rodarQuandoAbrir("window.anotarAgora()");
-            mostrarTeclado(10);
+            mostrarTeclado(20);
         } else if (ESCOLHER.equals(i.getAction())) {
             telas.rodarQuandoAbrir("window.escolherAgora()");
         }
     }
 
-    /** O teclado só abre depois que o campo recebe o foco, e a página pode ainda estar abrindo: insiste um pouco. */
+    /**
+     * O teclado só abre com o foco no campo. A página pode ainda estar abrindo, e o Android às vezes devolve o foco
+     * ao primeiro botão dela: insiste um pouco.
+     */
     private void mostrarTeclado(final int vezes) {
-        telas.web.requestFocus();
         telas.web.postDelayed(new Runnable() {
             @Override public void run() {
                 if (isDestroyed() || vezes == 0) return;
-                telas.web.evaluateJavascript("document.activeElement && document.activeElement.id === 'anotar-texto'", new ValueCallback<String>() {
+                String focar = "(function () { var campo = document.getElementById('anotar-texto'); campo.focus(); return document.activeElement === campo; })()";
+                telas.web.evaluateJavascript(focar, new ValueCallback<String>() {
                     @Override public void onReceiveValue(String noCampo) {
                         if (!"true".equals(noCampo) || !getSystemService(InputMethodManager.class).showSoftInput(telas.web, 0)) mostrarTeclado(vezes - 1);
                     }
