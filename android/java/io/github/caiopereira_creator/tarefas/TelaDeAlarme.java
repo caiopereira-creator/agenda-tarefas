@@ -99,14 +99,15 @@ abstract class TelaDeAlarme extends Activity implements SensorEventListener {
         relogio.postDelayed(apagar, tempo);
     }
 
-    /** Como em todo despertador, o botão de volume para o som. */
+    /** Como em todo despertador, o botão de volume para o som. É visto antes de qualquer parte da tela, que poderia ficar com ele. */
     @Override
-    public boolean onKeyDown(int tecla, KeyEvent e) {
-        if (tecla == KeyEvent.KEYCODE_VOLUME_DOWN || tecla == KeyEvent.KEYCODE_VOLUME_UP) {
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_VOLUME_DOWN && e.getKeyCode() != KeyEvent.KEYCODE_VOLUME_UP) return super.dispatchKeyEvent(e);
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            onUserInteraction();
             calar();
-            return true;
         }
-        return super.onKeyDown(tecla, e);
+        return true;
     }
 
     /**

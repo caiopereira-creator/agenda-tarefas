@@ -61,6 +61,7 @@ public final class AlarmeActivity extends TelaDeAlarme {
         blocos.setOrientation(LinearLayout.VERTICAL);
         ScrollView rolagem = new ScrollView(this);
         rolagem.setFillViewport(true);
+        rolagem.setFocusable(false); // com teclado ou controle, o foco é dos botões
         rolagem.addView(blocos, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         rodape = new LinearLayout(this);
         rodape.setBackgroundColor(0xffffffff);
