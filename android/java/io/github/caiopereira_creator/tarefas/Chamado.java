@@ -167,6 +167,7 @@ public final class Chamado extends BroadcastReceiver {
             boolean comPedido = partes.length == 3 && "0".equals(partes[0]);
             if (!guardar(c, comPedido ? partes[1] : null, comPedido ? partes[2] : resposta, i.getStringExtra("error"))) return;
         }
+        else Log.i("Tarefas", "O computador chamou");
         if (isOrderedBroadcast()) setResultCode(Activity.RESULT_OK); // o Google espera saber que chegou
         final PendingResult espera = goAsync();
         final AtomicBoolean pronto = new AtomicBoolean();
@@ -179,7 +180,7 @@ public final class Chamado extends BroadcastReceiver {
         }, LIMITE);
         Sincronizador.FILA.execute(new Runnable() {
             @Override public void run() {
-                Sincronizador.executar(c);
+                Sincronizador.executarOuInsistir(c);
                 if (pronto.compareAndSet(false, true)) espera.finish();
             }
         });

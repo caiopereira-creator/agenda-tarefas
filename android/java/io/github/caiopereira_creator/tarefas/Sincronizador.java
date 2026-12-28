@@ -82,8 +82,13 @@ final class Sincronizador {
     static void emSegundoPlano(Context contexto) {
         final Context c = contexto.getApplicationContext();
         FILA.execute(new Runnable() {
-            @Override public void run() { executar(c); }
+            @Override public void run() { executarOuInsistir(c); }
         });
+    }
+
+    /** Se a internet falhar bem nesta hora, o Android tenta de novo logo que der. */
+    static void executarOuInsistir(Context c) {
+        if (!executar(c)) SincroniaJob.agora(c);
     }
 
     /** Devolve false se faltou internet, para o Android tentar de novo depois. */
@@ -98,6 +103,7 @@ final class Sincronizador {
             Log.w("Tarefas", "O banco não aceitou a sincronização", erro);
             situacao = "erro";
         } catch (IOException erro) {
+            Log.w("Tarefas", "Sem internet para sincronizar: " + erro);
             situacao = "sem_internet";
             deuCerto = false;
         }

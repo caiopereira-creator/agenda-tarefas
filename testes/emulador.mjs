@@ -30,9 +30,10 @@ async function espera(f, segundos, oque) {
 let numero = 0;
 const foto = (nome) => tenta(() => fs.writeFileSync(`${SAIDA}/${String(++numero).padStart(2, '0')}-${nome}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 28 })));
 let falhas = 0;
+const registro = (nome, quantas) => fs.writeFileSync(`${SAIDA}/${nome}`, tenta(() => adb('logcat', '-d', '-v', 'time').split('\n').filter((l) => /tarefas|Tarefas|AndroidRuntime|FATAL|ANR in|GCM/.test(l)).slice(-quantas).join('\n'), ''));
 async function passo(nome, f, parte) {
   if (PARTE !== 'tudo' && !['sempre', PARTE].some((x) => (parte || '').split(' ').includes(x))) return;
-  try { const d = await f(); anota(`ok   ${nome}${d ? ` (${d})` : ''}`); } catch (e) { falhas++; anota(`ERRO ${nome}: ${e.message}`); foto(`erro-${nome.replace(/[^a-z0-9]+/gi, '-').slice(0, 40)}`); }
+  try { const d = await f(); anota(`ok   ${nome}${d ? ` (${d})` : ''}`); } catch (e) { falhas++; anota(`ERRO ${nome}: ${e.message}`); foto(`erro-${nome.replace(/[^a-z0-9]+/gi, '-').slice(0, 40)}`); registro(`erro-${numero}.txt`, 300); }
 }
 const confere = (c, m) => { if (!c) throw new Error(m); };
 
@@ -59,8 +60,7 @@ const limparAvisos = () => sh(`service call notification 1 s16 ${PACOTE} i32 0`)
 const proximoAlarme = () => { const m = sh('dumpsys alarm').match(new RegExp(`(?:RTC_WAKEUP|RTC|ELAPSED\\w*) #?\\d*:? ?Alarm\\{[^}]*${PACOTE}\\}[\\s\\S]{0,600}?origWhen=(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)`)); return m && m[1]; };
 async function tocar(texto, qual = 0) { // toca num botão nativo pelo texto
   const achados = await espera(() => {
-    tenta(() => sh('uiautomator dump /data/local/tmp/tela.xml'));
-    const l = [...sh('cat /data/local/tmp/tela.xml').matchAll(/<node [^>]*?text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].filter((m) => m[1].toLowerCase() === texto.toLowerCase());
+    const l = [...xmlDaTela().matchAll(/<node [^>]*?text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].filter((m) => m[1].toLowerCase() === texto.toLowerCase());
     return l.length > qual ? l : null;
   }, 25, `achar o botão "${texto}"`);
   const [x1, y1, x2, y2] = achados[qual].slice(2).map(Number);
@@ -109,7 +109,15 @@ const nova = (t) => naTela(`(()=>{${AJUDA} $('#nova').click(); $('#ficha [name=t
   poe('#f-frequencia','${t.freq || 'nao'}'); poe('#f-hora','${t.hora || ''}'); poe('#f-fim','${t.fim || ''}'); poe('#f-link','${t.link || ''}'); poe('#f-prazo-data','${t.pd || ''}'); poe('#f-prazo-hora','${t.ph || ''}');
   ${t.quem ? `const quem=[...$('#f-responsavel').options].find((o)=>o.text==='${t.quem}'); poe('#f-responsavel', quem ? quem.value : 'novo'); poe('#f-pessoa','${t.quem}');` : ''} $('#ficha-salvar').click(); return $('#ficha').open ? $('#ficha-erro').textContent : $('#recado').textContent;})()`);
 const tela = (nome) => naTela(`document.querySelector('.abas [data-tela=${nome}]').click()`);
-const xmlDaTela = () => { tenta(() => sh('uiautomator dump /data/local/tmp/tela.xml')); return tenta(() => sh('cat /data/local/tmp/tela.xml'), ''); };
+const xmlDaTela = () => {
+  tenta(() => sh('uiautomator dump /data/local/tmp/tela.xml')); const x = tenta(() => sh('cat /data/local/tmp/tela.xml'), '');
+  const travou = x.match(/text="([^"]*isn(?:'|&apos;|’)t responding)"/); const fechar = travou && x.match(/text="(?:Close app|Wait)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+  if (fechar) { // o emulador às vezes trava um programa dele, e a janela cobre o app
+    if (travou[1].includes('Minhas Tarefas')) falhas++;
+    anota(`     ${travou[1]}`); const [a, b, c, d] = fechar.slice(1).map(Number); sh(`input tap ${(a + c) >> 1} ${(b + d) >> 1}`);
+  }
+  return x;
+};
 const despertador = () => sh('dumpsys audio').split('\n').some((l) => /USAGE_ALARM/.test(l) && /state:started/.test(l));
 const toca = async (oque) => {
   if (await espera(despertador, 10, 'tocar').catch(() => false)) return;
@@ -177,7 +185,7 @@ await passo('envia ao banco', async () => { await espera(() => !Object.values(es
 
 // ---- mudanças feitas no computador, com o app fechado no celular ----
 let computador;
-const doComputador = async (id, em, dados) => {
+const doComputador = async (id, em, dados, esperar = true) => {
   computador ||= (await banco('tarefas_entrar', { p_usuario: 'caio', p_senha: 'senha-teste' })).token;
   const atual = estado().registros[id]; const base = { k: 'tarefa', tipo: 'pontual', importancia: 'alta', categoria: 'sirtec', data: '2026-12-24', hora: null, adiada: 0, criadaEm: em };
   await banco('tarefas_sincronizar', { p_token: computador, p_cursor: 1e12, p_mudancas: [{ id, em, dados: { ...base, ...(atual ? atual.dados : {}), ...dados } }] });
@@ -188,7 +196,7 @@ const doComputador = async (id, em, dados) => {
     const antes = estado().aviso; await espera(async () => { tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); await dorme(6); return estado().avisoEntregue && estado().aviso !== antes; }, 120, 'pedir outro endereço').catch(() => null);
   }
   confere(avisados.length === 1 && avisados[0].status === 201, `o Google respondeu ${JSON.stringify(avisados)}`);
-  await espera(() => (estado().registros[id] || {}).em === em, 40, 'chegar no celular'); return `${((Date.now() - comecou) / 1000).toFixed(1)} s`;
+  if (!esperar) return ''; await espera(() => (estado().registros[id] || {}).em === em, 40, 'chegar no celular'); return `${((Date.now() - comecou) / 1000).toFixed(1)} s`;
 };
 const as = (hora) => Date.parse(`2026-12-24T${hora}-03:00`);
 await passo('o Google dá ao celular o endereço para ser chamado', async () => { // com o emulador recém-ligado, ele demora a aceitar
@@ -208,14 +216,19 @@ await passo('com o celular parado, economizando energia, também chega', async (
   sh('dumpsys battery unplug'); sh('input keyevent KEYCODE_SLEEP'); await dorme(3); const como = sh('dumpsys deviceidle force-idle'); await dorme(2); const demorou = await doComputador('pc-3', as('08:41:00'), { titulo: 'Com o celular parado', hora: '20:00' }); sh('dumpsys deviceidle unforce'); sh('dumpsys battery reset'); sh('input keyevent KEYCODE_WAKEUP'); await dorme(1); sh('wm dismiss-keyguard');
   await doComputador('pc-3', as('08:41:30'), { concluidaEm: as('08:41:30') }); return `${como}; chegou em ${demorou}`;
 }, 'chamado');
+await passo('o computador chama e a internet falha bem na hora: o celular tenta de novo sozinho', async () => {
+  const em = as('08:41:40'); const chegou = () => (estado().registros['pc-5'] || {}).em === em; sh('iptables -I OUTPUT -p tcp --dport 8787 -j REJECT');
+  try { await doComputador('pc-5', em, { titulo: 'Com a internet falhando', hora: '20:00' }, false); await espera(() => adb('logcat', '-d', '-v', 'raw', '-s', 'Tarefas').includes('Sem internet para sincronizar'), 40, 'o chamado chegar'); confere(!chegou(), 'chegou mesmo sem internet'); } finally { sh('iptables -D OUTPUT -p tcp --dport 8787 -j REJECT'); }
+  const comecou = Date.now(); await espera(chegou, 150, 'tentar de novo'); return `chegou ${Math.round((Date.now() - comecou) / 1000)} s depois de a internet voltar`;
+}, 'chamado');
 await passo('endereço que deixou de valer é trocado sozinho', async () => {
   const antes = estado().aviso; await banco('matar_endereco', { p_token: 't1' }); await espera(async () => { tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); await dorme(6); const e = estado(); return e.avisoEntregue && e.aviso !== antes; }, 150, 'trocar o endereço');
   return `chegou em ${await doComputador('pc-4', as('08:42:00'), { titulo: 'Pelo endereço novo', concluidaEm: as('08:42:00') })}`;
 }, 'chamado');
 
 if (PARTE === 'tudo') { // o que sobrou daqui não pode entrar nas paradas
-  for (const id of ['pc-1', 'pc-2', 'pc-3', 'pc-4']) await banco('tarefas_sincronizar', { p_token: 't1', p_cursor: 1e12, p_mudancas: [{ id, em: as('08:43:00'), dados: { k: 'tarefa', excluida: true } }] });
-  await espera(async () => { tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); await dorme(3); const r = estado().registros; return ['pc-1', 'pc-2', 'pc-3', 'pc-4'].every((id) => r[id] && r[id].dados.excluida); }, 60, 'tirar as do computador').catch((e) => anota(`     ${e.message}`)); limparAvisos();
+  const doTeste = ['pc-1', 'pc-2', 'pc-3', 'pc-4', 'pc-5']; for (const id of doTeste) await banco('tarefas_sincronizar', { p_token: 't1', p_cursor: 1e12, p_mudancas: [{ id, em: as('08:43:00'), dados: { k: 'tarefa', excluida: true } }] });
+  await espera(async () => { tenta(() => sh(`cmd jobscheduler run -f ${PACOTE} 1`)); await dorme(3); const r = estado().registros; return doTeste.every((id) => r[id] && r[id].dados.excluida); }, 60, 'tirar as do computador').catch((e) => anota(`     ${e.message}`)); limparAvisos();
 }
 sh('locksettings set-pin 1234'); await dorme(1);
 await passo('15 minutos antes, bloqueado e com o volume de alarme no mínimo: abre a tela e toca só a importante', async () => {
@@ -363,6 +376,6 @@ if (APK_REAL) {
     await espera(() => /não conferem/.test(xmlDaTela()), 30, 'o banco responder que a senha não confere');
   });
 }
-fs.writeFileSync(`${SAIDA}/registro.txt`, tenta(() => adb('logcat', '-d', '-v', 'time').split('\n').filter((l) => /tarefas|Tarefas|AndroidRuntime|FATAL/.test(l)).slice(-400).join('\n'), ''));
+registro('registro.txt', 400);
 anota(`API ${API}: ${falhas ? `${falhas} falha(s)` : 'tudo certo'}`);
 process.exit(falhas ? 1 : 0);

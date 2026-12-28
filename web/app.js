@@ -444,7 +444,9 @@
   function tabelaPorPessoa(r, escolher) {
     const [qual, sentido] = ordemDaTabela;
     const [, , , ordenar = (p) => p[qual]] = COLUNAS.find(([c]) => c === qual);
-    const linhas = [...r.pessoas].sort((a, b) => {
+    const tem = (p) => p.tarefas || p.pendentes || p.id === pessoaDoDesempenho; // quem não tem nada não ocupa uma linha de zeros
+    const sem = r.pessoas.filter((p) => !tem(p)).map(nomeNoDesempenho).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const linhas = r.pessoas.filter(tem).sort((a, b) => {
       const [x, y] = [ordenar(a), ordenar(b)];
       return (typeof x === 'string' ? x.localeCompare(y, 'pt-BR') : x - y) * sentido || a.nome.localeCompare(b.nome, 'pt-BR');
     });
@@ -455,12 +457,14 @@
       try { await Dados.copiar(texto); } catch (e) { deu = false; }
       recado(deu ? 'Tabela copiada. Cole no Excel.' : 'O navegador não deixou copiar');
     };
+    if (!linhas.length) return painel('por-pessoa', 'Por responsável', el('p', { class: 'nada' }, 'Nenhuma tarefa neste período.'));
     return painel('por-pessoa', 'Por responsável', el('button', { class: 'copiar', 'data-foco': 'copiar-tabela', onclick: copiar }, icone('copiar'), 'Copiar para o Excel'),
       el('div', { class: 'rola-de-lado' }, el('table', null, el('thead', null, el('tr', null, COLUNAS.map(([c, nome]) => el('th', { scope: 'col', 'aria-sort': c === qual ? (sentido > 0 ? 'ascending' : 'descending') : false },
         el('button', { 'data-foco': `o|${c}`, onclick: () => { ordemDaTabela = [c, c === qual ? -sentido : c === 'nome' ? 1 : -1]; desenhar(); } }, nome, c === qual ? icone('abre') : null))))),
       el('tbody', null, linhas.map((p) => el('tr', { class: pessoaDoDesempenho === p.id ? 'escolhida' : '' }, COLUNAS.map(([c, , mostra]) => (c === 'nome'
         ? el('th', { scope: 'row' }, el('button', { 'aria-pressed': String(pessoaDoDesempenho === p.id), 'data-foco': `n|${p.id}`, onclick: () => escolher(p.id) }, mostra(p)))
-        : el('td', null, mostra(p), c === 'noPrazo' && p.concluidas ? el('small', null, `${p.noPrazo} de ${p.concluidas}`) : c === 'adiadas' && p.tarefas ? el('small', null, `de ${p.tarefas}`) : null)))))))));
+        : el('td', null, mostra(p), c === 'noPrazo' && p.concluidas ? el('small', null, `${p.noPrazo} de ${p.concluidas}`) : c === 'adiadas' && p.tarefas ? el('small', null, `de ${p.tarefas}`) : null)))))))),
+      sem.length ? el('p', { class: 'ajuda' }, `Sem tarefas neste período: ${juntar(sem)}.`) : null);
   }
   function maisAdiadas(r) {
     return painel('adiadas', 'Mais adiadas, ainda em aberto', r.maisAdiadas.length ? el('ul', null, r.maisAdiadas.map((x) => el('li', { class: 'linha' }, el('span', { class: `bolinha ${x.t.importancia}` }),
