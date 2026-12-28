@@ -1,6 +1,5 @@
 package io.github.caiopereira_creator.tarefas;
 
-import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Intent;
 import android.graphics.Insets;
@@ -8,23 +7,15 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
-import android.hardware.Sensor;
-import android.hardware.SensorEvent;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -44,20 +35,14 @@ import org.json.JSONObject;
  * Aparece por cima da tela de bloqueio dizendo qual é a tarefa ou reunião. É o bloco da agenda em tela cheia:
  * tarefa na cor da importância, reunião em roxo. Se mais de um aviso chega junto, dividem a tela.
  */
-public final class AlarmeActivity extends Activity implements SensorEventListener {
-    private static final long ACESA_ALTA = 60_000L;
-    private static final long ACESA_OUTRAS = 20_000L;
+public final class AlarmeActivity extends TelaDeAlarme {
+    private static final long ACESA = 60_000L;
     private static final long JUNTOS = 10_000L;
-    private static final long SUSTO = 800L;
     private static WeakReference<AlarmeActivity> aberta = new WeakReference<>(null);
     private static final Map<String, Bundle> chegando = new LinkedHashMap<>(); // avisos que acabaram de sair
 
     private final Map<String, Bundle> avisos = new LinkedHashMap<>();
     private final Map<String, TextView> faltas = new LinkedHashMap<>();
-    private final Handler relogio = new Handler(Looper.getMainLooper());
-    private final Runnable apagar = new Runnable() {
-        @Override public void run() { fechar(); }
-    };
     private final Runnable passarTempo = new Runnable() {
         @Override public void run() {
             for (Map.Entry<String, TextView> f : faltas.entrySet()) f.getValue().setText(textoFalta(avisos.get(f.getKey())));
@@ -68,23 +53,10 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     private LinearLayout rodape; // com mais de um aviso, o Fechar vale para todos e fica sempre à vista
     private int recuoAlto;
     private int recuoBaixo;
-    private SensorManager sensores;
-    private boolean visivel;
-    private long apareceu;
-    private boolean noBolso;
-    private long tocouNoBolso = -5_000L;
 
     @Override
     protected void onCreate(Bundle guardado) {
         super.onCreate(guardado);
-        if (Build.VERSION.SDK_INT >= 27) {
-            setShowWhenLocked(true);
-            setTurnScreenOn(true);
-        } else {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
-        }
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-
         blocos = new LinearLayout(this);
         blocos.setOrientation(LinearLayout.VERTICAL);
         ScrollView rolagem = new ScrollView(this);
@@ -118,7 +90,6 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
             }
         });
 
-        sensores = getSystemService(SensorManager.class);
         aberta = new WeakReference<>(this);
         receber(getIntent());
     }
@@ -156,12 +127,6 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         }
     }
 
-    @Override
-    public void onWindowFocusChanged(boolean temFoco) {
-        super.onWindowFocusChanged(temFoco);
-        if (temFoco) apareceu = SystemClock.elapsedRealtime();
-    }
-
     /** Com esta tela aberta, o aviso flutuante só atrapalharia: fica a notificação comum embaixo. */
     private void assentar() {
         Agendador.tocarComTela(this);
@@ -171,38 +136,36 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     @Override
     protected void onResume() {
         super.onResume();
-        visivel = true;
         assentar();
-        Sensor s = sensores.getDefaultSensor(Sensor.TYPE_PROXIMITY);
-        if (s != null) sensores.registerListener(this, s, SensorManager.SENSOR_DELAY_NORMAL);
         relogio.post(passarTempo);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        visivel = false;
-        sensores.unregisterListener(this);
-        noBolso = false;
         relogio.removeCallbacks(passarTempo);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        relogio.removeCallbacksAndMessages(null);
         if (aberta.get() == this) aberta.clear();
         if (isFinishing()) calar(); // botão voltar
     }
 
     @Override
-    protected void onUserLeaveHint() { // botão início
-        calar();
+    void calar() {
+        for (String id : avisos.keySet()) Acoes.calar(this, id);
     }
 
-    /** Já viu: para o som e deixa a notificação. */
-    private void calar() {
-        for (String id : avisos.keySet()) Acoes.calar(this, id);
+    @Override
+    void acabouOTempo() {
+        fechar();
+    }
+
+    @Override
+    long tempoAcesa() {
+        return ACESA;
     }
 
     private void fechar() {
@@ -210,39 +173,6 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         avisos.clear(); // um aviso novo da mesma tarefa, chegando agora, não pode ser calado no fim desta tela
         finishAndRemoveTask();
     }
-
-    @Override
-    public void onUserInteraction() {
-        contarTempo();
-    }
-
-    /** Depois de um tempo a tela se apaga sozinha; a notificação continua no bloqueio. */
-    private void contarTempo() {
-        long tempo = ACESA_OUTRAS;
-        for (Bundle a : avisos.values()) if (a.getBoolean("reuniao") || "alta".equals(a.getString("importancia"))) tempo = ACESA_ALTA;
-        relogio.removeCallbacks(apagar);
-        relogio.postDelayed(apagar, tempo);
-    }
-
-    /** Como em todo despertador, o botão de volume para o som. */
-    @Override
-    public boolean onKeyDown(int tecla, KeyEvent e) {
-        if (tecla == KeyEvent.KEYCODE_VOLUME_DOWN || tecla == KeyEvent.KEYCODE_VOLUME_UP) {
-            calar();
-            return true;
-        }
-        return super.onKeyDown(tecla, e);
-    }
-
-    // A tela não pode concluir uma tarefa sem querer: no bolso só vale o segundo toque e, com o celular em uso,
-    // o que a pessoa já ia tocar quando ela apareceu não conta.
-    @Override
-    public void onSensorChanged(SensorEvent e) {
-        noBolso = e.values[0] < Math.min(5f, e.sensor.getMaximumRange());
-    }
-
-    @Override
-    public void onAccuracyChanged(Sensor s, int precisao) {}
 
     // ---- chamados de fora ----
 
@@ -286,7 +216,8 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
             for (String id : new ArrayList<>(avisos.keySet())) {
                 if (Tarefa.TESTE.equals(id)) continue;
                 Tarefa t = Armazem.tarefa(e, id);
-                if (t == null || !Planejador.pendente(t, LocalDate.parse(avisos.get(id).getString("dia")), feitas)) {
+                Bundle a = avisos.get(id);
+                if (t == null || t.em > a.getLong("avisado") || !Planejador.pendente(t, LocalDate.parse(a.getString("dia")), feitas)) {
                     avisos.remove(id);
                     tirou = true;
                 }
@@ -303,8 +234,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     /** Pede o desbloqueio do celular e abre o link. Se a pessoa desistir de desbloquear, a tela continua aqui. */
     private void entrar(final Bundle a) {
         Acoes.calar(this, a.getString("id"));
-        relogio.removeCallbacks(apagar);
-        relogio.postDelayed(apagar, ACESA_ALTA);
+        contarTempo();
         final Runnable abrir = new Runnable() {
             @Override public void run() {
                 Links.abrir(AlarmeActivity.this, a.getString("link"));
@@ -319,6 +249,12 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         bloqueio.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
             @Override public void onDismissSucceeded() { abrir.run(); }
         });
+    }
+
+    /** Concluído ou Novo prazo, também por cima do bloqueio. Se a pessoa fechar sem responder, volta para cá. */
+    private void cobrar(String id) {
+        Acoes.calar(this, id);
+        startActivity(RespostaActivity.cobrar(this, id));
     }
 
     // ---- desenho ----
@@ -363,10 +299,8 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         v.setPadding(dp(aperto == 2 ? 20 : 28), alto + dp(aperto == 2 ? 14 : 24), dp(aperto == 2 ? 20 : 28), baixo + dp(aperto == 2 ? 14 : 20));
 
         String tipo = a.getString("tipo");
-        boolean cobrar = Aviso.COBRAR.equals(tipo) || Aviso.COBRAR_NO_DIA.equals(tipo);
-        boolean prazo = Aviso.PRAZO.equals(tipo) || Aviso.PRAZO_DO_DIA.equals(tipo);
-        String quando = noDia(a) ? "Hoje" : a.getString("hora");
-        TextView oque = texto((reuniao ? "Reunião" : cobrar ? "Cobrar de novo" : prazo ? "Prazo" : "Tarefa") + (aperto < 2 ? "" : noDia(a) ? " hoje" : " às " + quando), aperto == 2 ? 16 : 18, true, apoio);
+        String quando = a.getString("hora");
+        TextView oque = texto((reuniao ? "Reunião" : Aviso.COBRAR.equals(tipo) ? "Cobrar de novo" : Aviso.PRAZO.equals(tipo) ? "Prazo" : "Tarefa") + (aperto < 2 ? "" : " às " + quando), aperto == 2 ? 16 : 18, true, apoio);
         if (!reuniao) {
             GradientDrawable cor = new GradientDrawable();
             cor.setShape(GradientDrawable.OVAL);
@@ -386,20 +320,21 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         titulo.setMaxLines(aperto == 0 ? 6 : aperto == 1 ? 3 : 2);
         titulo.setEllipsize(TextUtils.TruncateAt.END);
         v.addView(titulo, comMargem(dp(4)));
-        if (!noDia(a)) {
-            TextView falta = texto(textoFalta(a), aperto == 2 ? 16 : 19, false, apoio);
-            faltas.put(id, falta);
-            v.addView(falta, comMargem(dp(aperto == 2 ? 2 : 8)));
-        }
+        TextView falta = texto(textoFalta(a), aperto == 2 ? 16 : 19, false, apoio);
+        faltas.put(id, falta);
+        v.addView(falta, comMargem(dp(aperto == 2 ? 2 : 8)));
         String detalhe = Notificador.detalhe(a, "");
         if (!detalhe.isEmpty()) v.addView(texto(detalhe, aperto == 2 ? 16 : 19, true, tinta), comMargem(dp(aperto == 2 ? 2 : 4)));
 
-        boolean temLink = Links.serve(a.getString("link"));
-        Button principal = botao(temLink ? "Entrar" : "Concluir", getColor(reuniao ? R.color.entrar : R.color.acao), reuniao ? getColor(R.color.no_entrar) : 0xffffffff, 0);
-        principal.setOnClickListener(temLink ? new Toque() {
-            @Override void tocar() { entrar(a); }
-        } : new Toque() {
-            @Override void tocar() { Acoes.concluir(AlarmeActivity.this, id, a.getString("dia")); }
+        final boolean temLink = Links.serve(a.getString("link"));
+        final boolean cobranca = a.getBoolean("cobranca");
+        Button principal = botao(temLink ? "Entrar" : cobranca ? "Cobrar agora" : "Concluir", getColor(reuniao ? R.color.entrar : R.color.acao), reuniao ? getColor(R.color.no_entrar) : 0xffffffff, 0);
+        principal.setOnClickListener(new Toque() {
+            @Override void tocar() {
+                if (temLink) entrar(a);
+                else if (cobranca) cobrar(id);
+                else Acoes.concluir(AlarmeActivity.this, id, a.getString("dia"));
+            }
         });
         Button adiar = botao("Adiar 10 min", reuniao ? 0 : 0xffffffff, tinta, reuniao ? 0x99ffffff : getColor(R.color.contorno));
         adiar.setOnClickListener(new Toque() {
@@ -430,11 +365,7 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
     private abstract class Toque implements View.OnClickListener {
         abstract void tocar();
         @Override public void onClick(View v) {
-            long agora = SystemClock.elapsedRealtime();
-            if (agora - apareceu < SUSTO) return;
-            boolean segundo = agora - tocouNoBolso < 5_000L;
-            tocouNoBolso = agora;
-            if (!noBolso || segundo) tocar();
+            if (valeOToque()) tocar();
         }
     }
 
@@ -442,12 +373,6 @@ public final class AlarmeActivity extends Activity implements SensorEventListene
         long falta = Math.round((a.getLong("evento") - System.currentTimeMillis()) / 60000.0);
         String quando = falta > 1 ? "Faltam " + falta + " minutos" : falta == 1 ? "Falta 1 minuto" : falta == 0 ? "É agora" : "Já passou do horário";
         return quando + (a.getBoolean("prazoHoje") ? ". O prazo é hoje" : "");
-    }
-
-    /** Tarefa, prazo ou cobrança que só tem o dia. */
-    private static boolean noDia(Bundle a) {
-        String tipo = a.getString("tipo");
-        return Aviso.NO_DIA.equals(tipo) || Aviso.PRAZO_DO_DIA.equals(tipo) || Aviso.COBRAR_NO_DIA.equals(tipo);
     }
 
     private TextView texto(String s, int tamanho, boolean forte, int cor) {

@@ -28,6 +28,7 @@ final class Tarefa {
     LocalTime prazoHora;
     boolean cobrada;
     boolean concluida;
+    boolean guardada; // ficou para trás na volta: não toca nem entra na lista até ser trazida de novo
     // o que se repete
     String frequencia;
     final boolean[] dias = new boolean[7];
@@ -55,6 +56,7 @@ final class Tarefa {
         t.prazoHora = hora(dados, "prazoHora");
         t.cobrada = dados.optBoolean("cobrada");
         t.concluida = !dados.isNull("concluidaEm") && dados.optLong("concluidaEm") != 0;
+        t.guardada = !dados.isNull("guardada") && dados.optLong("guardada") != 0;
         t.frequencia = dados.optString("frequencia");
         JSONArray dias = dados.optJSONArray("diasSemana");
         for (int i = 0; dias != null && i < dias.length(); i++) t.dias[dias.optInt(i) % 7] = true;
@@ -88,6 +90,11 @@ final class Tarefa {
 
     boolean alta() {
         return !reuniao && "alta".equals(importancia);
+    }
+
+    /** Depende de alguém: tem responsável ou já foi cobrada. O que se repete não tem novo prazo. */
+    boolean cobranca() {
+        return !porDia() && (responsavel != null || cobrada);
     }
 
     int peso() {

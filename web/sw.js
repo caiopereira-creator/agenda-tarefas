@@ -1,6 +1,6 @@
 /* Faz o webapp abrir sem internet e cuida dos botões da notificação. */
 const COPIA = 'minhas-tarefas-VERSAO'; // a automação põe aqui o número de cada publicação
-const ARQUIVOS = ['./', 'estilo.css', 'config.js', 'regras.js', 'dados.js', 'app.js', 'relogio.js',
+const ARQUIVOS = ['./', 'estilo.css', 'config.js', 'regras.js', 'desempenho.js', 'dados.js', 'app.js', 'relogio.js',
   'sons/reuniao.ogg', 'sons/importante.ogg', 'sons/rapido.ogg',
   'manifest.webmanifest', 'icones/icone.svg', 'icones/icone-192.png', 'icones/aviso-96.png'];
 
@@ -27,16 +27,16 @@ async function contar(acao, aviso) {
   abertas.forEach((p) => p.postMessage({ acao, aviso }));
   return abertas;
 }
+const SEM_ABRIR = ['concluir', 'adiar']; // o que a página faz sem precisar aparecer
 self.addEventListener('notificationclick', (ev) => {
   ev.notification.close();
   const aviso = ev.notification.data;
+  const acao = ev.action || aviso.abre || ''; // tocar no aviso da parada é o mesmo que Responder
   ev.waitUntil((async () => {
-    const abertas = await contar(ev.action, aviso);
-    if (ev.action === 'entrar') await self.clients.openWindow(aviso.link);
-    else if (ev.action) {
-      if (!abertas.length) await self.clients.openWindow(`./#acao=${ev.action}&aviso=${encodeURIComponent(JSON.stringify(aviso))}`);
-    } else if (abertas.length) await abertas[0].focus();
-    else await self.clients.openWindow('./');
+    const abertas = await contar(acao, aviso);
+    if (acao === 'entrar') await self.clients.openWindow(aviso.link);
+    else if (!abertas.length) await self.clients.openWindow(acao ? `./#acao=${acao}&aviso=${encodeURIComponent(JSON.stringify(aviso))}` : './');
+    else if (!SEM_ABRIR.includes(acao)) await abertas[0].focus();
   })());
 });
 self.addEventListener('notificationclose', (ev) => ev.waitUntil(contar('fechar', ev.notification.data)));

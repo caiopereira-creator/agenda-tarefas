@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="nome">Minhas Tarefas</string>
+    <string name="anotar">Anotar</string>
+    <string name="anotar_tarefa">Anotar uma tarefa</string>
     <!-- As mesmas cores de web/estilo.css. -->
     <color name="papel">#ffffff</color>
     <color name="tinta">#111827</color>

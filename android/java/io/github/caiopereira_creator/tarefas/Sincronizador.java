@@ -103,7 +103,7 @@ final class Sincronizador {
         }
         Agendador.processar(c);
         Notificador.limparResolvidas(c);
-        PrincipalActivity.avisarTela();
+        Telas.avisar();
         Chamado.pedirEndereco(c);
         return deuCerto;
     }
@@ -144,7 +144,7 @@ final class Sincronizador {
         }
         if (!"sincronizando".equals(situacao)) {
             situacao = "sincronizando";
-            PrincipalActivity.avisarTela();
+            Telas.avisar();
         }
 
         JSONObject resposta = new JSONObject(chamar(c, "tarefas_sincronizar", pedido.toString()));

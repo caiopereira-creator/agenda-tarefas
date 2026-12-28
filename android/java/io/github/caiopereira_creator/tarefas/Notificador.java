@@ -23,7 +23,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
-/** Monta as notificações. Cada tarefa ou reunião tem no máximo uma na tela, identificada pelo id dela. */
+/** Monta as notificações. Cada tarefa ou reunião tem no máximo uma na tela, identificada pelo id dela; a parada também. */
 final class Notificador {
     private static final String ALARME = "alarme_2";
     private static final String RESERVA = "reserva_3";
@@ -92,6 +92,7 @@ final class Notificador {
         dados.putString("titulo", t.titulo);
         dados.putString("importancia", t.importancia);
         dados.putBoolean("reuniao", t.reuniao);
+        dados.putBoolean("cobranca", t.cobranca());
         dados.putString("link", t.link);
         dados.putString("responsavel", responsavel);
         dados.putString("local", t.local);
@@ -110,16 +111,18 @@ final class Notificador {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setWhen(agora).setShowWhen(true)
                 .setAutoCancel(true)
-                .setContentIntent(abrirApp(c))
-                .setFullScreenIntent(PendingIntent.getActivity(c, 0, tela, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE), true)
+                .setContentIntent(abrirApp(c, null))
+                .setFullScreenIntent(tela(c, tela), true)
                 .setDeleteIntent(acao(c, Receptor.DISPENSAR, chave, dados))
                 .addExtras(dados)
                 .addAction(Links.serve(t.link)
                         ? new Notification.Action.Builder(null, "Entrar", entrar(c, chave, dados)).build()
+                        : t.cobranca()
+                        ? new Notification.Action.Builder(null, "Cobrar agora", tela(c, RespostaActivity.cobrar(c, t.id))).build()
                         : new Notification.Action.Builder(null, "Concluir", acao(c, Receptor.CONCLUIR, chave, dados)).build())
                 .addAction(new Notification.Action.Builder(null, "Adiar 10 min", acao(c, Receptor.ADIAR, chave, dados)).build());
         Notification n = b.build();
-        if (!appToca && !Toques.RAPIDO.equals(Toques.de(t))) n.flags |= Notification.FLAG_INSISTENT; // repete o som até alguém responder
+        if (!appToca) n.flags |= Notification.FLAG_INSISTENT; // repete o som até alguém responder
 
         // Número novo a cada aviso: o Android só abre a tela por cima do bloqueio para notificação nova.
         int numero = (int) (agora / 1000L);
@@ -127,12 +130,74 @@ final class Notificador {
         cancelar(c, t.id);
         nm.notify(t.id, numero, n);
         AlarmeActivity.chegou(dados);
+        abrirTela(c, tela);
+    }
+
+    /**
+     * Com o celular em uso, o Android sozinho só mostraria o aviso flutuante. Abre se o app estiver
+     * aberto ou com "Sobrepor a outros apps" liberado; senão, o Android ignora este pedido.
+     */
+    private static void abrirTela(Context c, Intent tela) {
         try {
-            // Com o celular em uso, o Android sozinho só mostraria o aviso flutuante. Abre se o app estiver
-            // aberto ou com "Sobrepor a outros apps" liberado; senão, o Android ignora este pedido.
             c.startActivity(tela);
         } catch (RuntimeException erro) {
             Log.w("Tarefas", "O celular não deixou abrir a tela do alarme", erro);
+        }
+    }
+
+    // ---- parada ----
+
+    /** Uma notificação só, com a tela de resposta também por cima do bloqueio. Na volta, ela chama para escolher no app. */
+    static void parada(Context c, Parada p, List<Tarefa> falta, long agora, boolean appToca) {
+        criarCanais(c);
+        cancelar(c, Parada.AVISO);
+        Intent tela = p.volta ? null : RespostaActivity.parada(c, chave(p));
+        Notification.Builder b = montarParada(c, p, falta, appToca ? ALARME : RESERVA).setWhen(agora).setShowWhen(true);
+        if (tela != null) b.setFullScreenIntent(tela(c, tela), true);
+        c.getSystemService(NotificationManager.class).notify(Parada.AVISO, (int) (agora / 1000L), b.build());
+        if (tela != null) abrirTela(c, tela);
+    }
+
+    private static Uri chave(Parada p) {
+        return Uri.parse("parada:" + p.dia + "/" + p.hora);
+    }
+
+    private static Notification.Builder montarParada(Context c, Parada p, List<Tarefa> falta, String canal) {
+        StringBuilder nomes = new StringBuilder();
+        for (int i = 0; i < falta.size(); i++) nomes.append(i == 0 ? "" : i == falta.size() - 1 ? " e " : ", ").append(falta.get(i).titulo);
+        int n = falta.size();
+        String texto = p.volta ? (n == 1 ? "1 tarefa ficou" : n + " tarefas ficaram") + " dos dias anteriores. Até você escolher, elas não tocam."
+                : (n == 1 ? "1 tarefa: " : n + " tarefas: ") + nomes;
+        PendingIntent abrir = p.volta ? abrirApp(c, PrincipalActivity.ESCOLHER) : tela(c, RespostaActivity.parada(c, chave(p)));
+        return new Notification.Builder(c, canal)
+                .setSmallIcon(R.drawable.aviso)
+                .setColor(c.getColor(R.color.roxo))
+                .setContentTitle(p.volta ? "Escolha o que fica para hoje" : p.nome())
+                .setContentText(texto)
+                .setStyle(new Notification.BigTextStyle().bigText(texto))
+                .setGroup(Parada.AVISO)
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setAutoCancel(p.volta) // na parada ela só sai quando tudo for respondido
+                .setContentIntent(abrir)
+                .setDeleteIntent(acao(c, Receptor.FECHAR_PARADA, chave(p), new Bundle()))
+                .addAction(new Notification.Action.Builder(null, p.volta ? "Escolher" : "Responder", abrir).build());
+    }
+
+    /** O que foi respondido aqui ou no computador sai do aviso; respondeu tudo, o aviso sai da tela. */
+    private static void conferirParada(Context c, JSONObject e) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        for (StatusBarNotification s : nm.getActiveNotifications()) {
+            if (!Parada.AVISO.equals(s.getTag())) continue;
+            Parada p = Parada.ler(e);
+            List<Tarefa> falta = p == null ? new ArrayList<Tarefa>() : Armazem.falta(e, p);
+            if (falta.isEmpty()) {
+                nm.cancel(s.getTag(), s.getId());
+                continue;
+            }
+            Notification nova = montarParada(c, p, falta, s.getNotification().getChannelId()).setWhen(s.getNotification().when).setShowWhen(true).setOnlyAlertOnce(true).build();
+            boolean igual = nova.extras.getCharSequence(Notification.EXTRA_TEXT, "").toString().contentEquals(s.getNotification().extras.getCharSequence(Notification.EXTRA_TEXT, ""));
+            if (!igual) nm.notify(s.getTag(), s.getId(), nova);
         }
     }
 
@@ -194,10 +259,13 @@ final class Notificador {
                 String dia = s.getNotification().extras.getString("dia");
                 if (s.getTag() == null || dia == null || Tarefa.TESTE.equals(s.getTag())) continue;
                 Tarefa t = Armazem.tarefa(e, s.getTag());
-                if (t != null && Planejador.pendente(t, LocalDate.parse(dia), feitas)) continue;
+                // Mudou depois do aviso, como num novo prazo: a pessoa já viu, e o que ele diz não vale mais.
+                boolean mudou = t != null && t.em > s.getNotification().extras.getLong("avisado");
+                if (t != null && !mudou && Planejador.pendente(t, LocalDate.parse(dia), feitas)) continue;
                 nm.cancel(s.getTag(), s.getId());
                 resolvidas.add(s.getTag());
             }
+            conferirParada(c, e);
         }
         for (String id : resolvidas) Acoes.esquecerToque(c, id);
         AlarmeActivity.conferir();
@@ -229,7 +297,7 @@ final class Notificador {
                 .setStyle(lista)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
-                .setContentIntent(abrirApp(c))
+                .setContentIntent(abrirApp(c, null))
                 .build();
         c.getSystemService(NotificationManager.class).notify(ID_RESUMO, n);
     }
@@ -238,14 +306,16 @@ final class Notificador {
         return "alta".equals(importancia) ? R.color.alta : "media".equals(importancia) ? R.color.media : R.color.baixa;
     }
 
-    private static PendingIntent abrirApp(Context c) {
-        return PendingIntent.getActivity(c, 0, new Intent(c, PrincipalActivity.class),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    private static PendingIntent abrirApp(Context c, String acao) {
+        return tela(c, new Intent(c, PrincipalActivity.class).setAction(acao));
+    }
+
+    private static PendingIntent tela(Context c, Intent i) {
+        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private static PendingIntent entrar(Context c, Uri chave, Bundle dados) {
-        Intent i = new Intent(c, EntrarActivity.class).setData(chave).putExtras(dados).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
-        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return tela(c, new Intent(c, EntrarActivity.class).setData(chave).putExtras(dados).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
     }
 
     private static PendingIntent acao(Context c, String acao, Uri chave, Bundle dados) {

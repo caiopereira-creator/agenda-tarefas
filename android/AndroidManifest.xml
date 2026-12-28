@@ -49,6 +49,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/atalhos" />
         </activity>
 
         <!-- A tela que aparece por cima do bloqueio. -->
@@ -62,6 +65,17 @@
             android:showWhenLocked="true"
             android:taskAffinity=""
             android:theme="@style/TemaAlarme"
+            android:turnScreenOn="true" />
+
+        <!-- Responder à parada e Cobrar agora, também por cima do bloqueio. -->
+        <activity
+            android:name=".RespostaActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity="io.github.caiopereira_creator.tarefas.resposta"
             android:turnScreenOn="true" />
 
         <!-- O botão Entrar da notificação de reunião. -->

@@ -1,9 +1,11 @@
 package io.github.caiopereira_creator.tarefas;
 
+import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Color;
 import android.provider.Settings;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
@@ -19,12 +21,30 @@ import java.util.Iterator;
 
 /** O que as telas (web/dados.js) podem pedir ao Android. */
 final class Ponte {
-    private final PrincipalActivity tela;
+    private final Activity tela;
+    private final Telas telas;
     private final Context c;
 
-    Ponte(PrincipalActivity tela) {
+    Ponte(Activity tela, Telas telas) {
         this.tela = tela;
+        this.telas = telas;
         this.c = tela.getApplicationContext();
+    }
+
+    /** O que é para responder por cima do bloqueio; null no app. */
+    @JavascriptInterface
+    public String resposta() {
+        return tela instanceof RespostaActivity ? ((RespostaActivity) tela).pedido() : "null";
+    }
+
+    @JavascriptInterface
+    public void fecharResposta() {
+        ((RespostaActivity) tela).respondeu();
+    }
+
+    @JavascriptInterface
+    public void pintar(String cor) {
+        telas.pintar(Color.parseColor(cor));
     }
 
     @JavascriptInterface
@@ -55,6 +75,8 @@ final class Ponte {
                         .put("chamado", Chamado.situacao(e))
                         .put("versao", Sincronizador.versao(c))
                         .put("toques", e.has("toques") ? e.getJSONObject("toques") : new JSONObject())
+                        .put("temAtalho", PrincipalActivity.temAtalho(c))
+                        .put("oferecerAtalho", !PrincipalActivity.temAtalho(c) && !confirmado(e, "atalho"))
                         .put("permissoes", permissoes(c, e))
                         .toString();
             } catch (JSONException erro) {
@@ -127,7 +149,7 @@ final class Ponte {
                 } catch (IOException erro) {
                     resposta = "!sem_internet";
                 }
-                tela.rodar("respostaDoAndroid(" + id + "," + JSONObject.quote(resposta) + ")");
+                telas.rodar("respostaDoAndroid(" + id + "," + JSONObject.quote(resposta) + ")");
             }
         });
     }
@@ -224,7 +246,7 @@ final class Ponte {
         return ja != null && ja.optBoolean(qual);
     }
 
-    /** "Já liberei": nem todo Xiaomi responde se a trava dele está liberada. */
+    /** "Já liberei", porque nem todo Xiaomi responde se a trava dele está liberada, e "Agora não" do atalho. */
     @JavascriptInterface
     public void confirmar(String qual) {
         synchronized (Armazem.TRAVA) {
@@ -243,7 +265,7 @@ final class Ponte {
     @JavascriptInterface
     public void trocarToque(final String qual) {
         tela.runOnUiThread(new Runnable() {
-            @Override public void run() { tela.trocarToque(qual); }
+            @Override public void run() { ((PrincipalActivity) tela).trocarToque(qual); }
         });
     }
 
@@ -260,7 +282,14 @@ final class Ponte {
     @JavascriptInterface
     public void liberar(final String qual) {
         tela.runOnUiThread(new Runnable() {
-            @Override public void run() { tela.liberar(qual); }
+            @Override public void run() { ((PrincipalActivity) tela).liberar(qual); }
+        });
+    }
+
+    @JavascriptInterface
+    public void criarAtalho() {
+        tela.runOnUiThread(new Runnable() {
+            @Override public void run() { ((PrincipalActivity) tela).criarAtalho(); }
         });
     }
 }

@@ -15,7 +15,7 @@ import java.io.InputStream;
 
 /**
  * Os três toques. Reunião e tarefa importante tocam como despertador, cada uma com o som escolhido nos Ajustes;
- * as outras tarefas fazem uma vez o som de notificação do celular.
+ * a parada faz uma vez o som de notificação do celular.
  * O som escolhido é copiado para dentro do app: assim toca mesmo se o original sair do celular ou antes do primeiro desbloqueio.
  */
 final class Toques {
@@ -27,7 +27,7 @@ final class Toques {
     private Toques() {}
 
     static String de(Tarefa t) {
-        return t.reuniao ? REUNIAO : t.alta() ? IMPORTANTE : RAPIDO;
+        return t.reuniao ? REUNIAO : IMPORTANTE;
     }
 
     /** O som de quem não escolheu nenhum. */

@@ -7,9 +7,9 @@ import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.graphics.Insets;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
@@ -18,85 +18,80 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
-import android.view.View;
-import android.view.ViewGroup;
-import android.view.WindowInsets;
-import android.webkit.RenderProcessGoneDetail;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.ValueCallback;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
+import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONObject;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.lang.ref.WeakReference;
 
-/** Mostra as telas do webapp (pasta web, copiada para dentro do APK) e liga elas ao Android pela Ponte. */
+/** O app: as telas do webapp, a escolha dos toques, o atalho da tela inicial e as permissões. */
 public final class PrincipalActivity extends Activity {
-    private static final String ENDERECO = "https://appassets.androidplatform.net/"; // reservado pelo Google para arquivos de dentro do app
+    static final String ANOTAR = "io.github.caiopereira_creator.tarefas.ANOTAR";     // o atalho da tela inicial (res/xml/atalhos.xml)
+    static final String ESCOLHER = "io.github.caiopereira_creator.tarefas.ESCOLHER"; // o aviso das 8h de quem ficou dias sem usar
+    private static final String ATALHO = "anotar";
     private static final int PEDIDO_NOTIFICACAO = 1;
     private static final int PEDIDO_SONS = 2;
     private static final int SOM_DA_REUNIAO = 3;
     private static final int SOM_DA_IMPORTANTE = 4;
     private static final String LER_SONS = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO : Manifest.permission.READ_EXTERNAL_STORAGE;
-    private static WeakReference<PrincipalActivity> aberta = new WeakReference<>(null);
 
-    private WebView web;
+    private Telas telas;
     private String toqueEmTroca;
     private Uri somEscolhido;
     private long pediuEm;
+    private boolean foiLiberarAtalho;
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle guardado) {
         super.onCreate(guardado);
         Notificador.criarCanais(this);
 
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true); // só na versão de teste
-        web = new WebView(this);
-        web.setBackgroundColor(getColor(R.color.papel));
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
-        web.addJavascriptInterface(new Ponte(this), "Android");
-        web.setWebViewClient(new Paginas());
-
-        FrameLayout raiz = new FrameLayout(this);
-        raiz.setBackgroundColor(getColor(R.color.papel));
-        raiz.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(raiz);
-        if (Build.VERSION.SDK_INT >= 35) {
-            // Do Android 15 em diante o app desenha atrás das barras: recua para não ficar embaixo delas nem do teclado.
-            getWindow().setNavigationBarContrastEnforced(false);
-            raiz.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-                @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets i) {
-                    Insets x = i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                    v.setPadding(x.left, x.top, x.right, x.bottom);
-                    return WindowInsets.CONSUMED;
-                }
-            });
-        }
+        telas = new Telas(this);
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, new OnBackInvokedCallback() {
                 @Override public void onBackInvoked() { voltar(); }
             });
         }
-        web.loadUrl(ENDERECO + "index.html");
+        if (guardado == null) atender(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        atender(i);
+    }
+
+    private void atender(Intent i) {
+        if (ANOTAR.equals(i.getAction())) {
+            telas.rodarQuandoAbrir("window.anotarAgora()");
+            mostrarTeclado(10);
+        } else if (ESCOLHER.equals(i.getAction())) {
+            telas.rodarQuandoAbrir("window.escolherAgora()");
+        }
+    }
+
+    /** O teclado só abre depois que o campo recebe o foco, e a página pode ainda estar abrindo: insiste um pouco. */
+    private void mostrarTeclado(final int vezes) {
+        telas.web.requestFocus();
+        telas.web.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (isDestroyed() || vezes == 0) return;
+                telas.web.evaluateJavascript("document.activeElement && document.activeElement.id === 'anotar-texto'", new ValueCallback<String>() {
+                    @Override public void onReceiveValue(String noCampo) {
+                        if (!"true".equals(noCampo) || !getSystemService(InputMethodManager.class).showSoftInput(telas.web, 0)) mostrarTeclado(vezes - 1);
+                    }
+                });
+            }
+        }, 300);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        aberta = new WeakReference<>(this);
         final Context c = getApplicationContext();
         Acoes.calarTudo(c); // abriu o app pelo aviso: já viu
         Sincronizador.FILA.execute(new Runnable() {
@@ -110,8 +105,7 @@ public final class PrincipalActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (aberta.get() == this) aberta.clear();
-        web.destroy();
+        telas.fechar();
     }
 
     @Override
@@ -120,25 +114,30 @@ public final class PrincipalActivity extends Activity {
     }
 
     private void voltar() {
-        web.evaluateJavascript("!!(window.voltar && window.voltar())", new ValueCallback<String>() {
+        telas.web.evaluateJavascript("!!(window.voltar && window.voltar())", new ValueCallback<String>() {
             @Override public void onReceiveValue(String tratou) {
                 if (!"true".equals(tratou)) moveTaskToBack(true);
             }
         });
     }
 
-    /** Pede para a tela se redesenhar com o que mudou por fora: sincronização, botão da notificação, permissão. */
-    static void avisarTela() {
-        PrincipalActivity a = aberta.get();
-        if (a != null) a.rodar("window.mudouNoAndroid && window.mudouNoAndroid()");
+    // ---- atalho Anotar na tela inicial ----
+
+    static boolean temAtalho(Context c) {
+        for (ShortcutInfo a : c.getSystemService(ShortcutManager.class).getPinnedShortcuts()) if (ATALHO.equals(a.getId()) && a.isEnabled()) return true;
+        return false;
     }
 
-    void rodar(final String script) {
-        runOnUiThread(new Runnable() {
-            @Override public void run() {
-                if (!isDestroyed()) web.evaluateJavascript(script, null);
-            }
-        });
+    /** O Android pergunta antes de pôr. Nos Xiaomi é preciso liberar isso primeiro; na segunda vez tenta de qualquer jeito. */
+    void criarAtalho() {
+        ShortcutManager atalhos = getSystemService(ShortcutManager.class);
+        if (!foiLiberarAtalho && !Xiaomi.poeAtalho(this)) {
+            foiLiberarAtalho = true;
+            abrir(Xiaomi.outrasPermissoes(this));
+            Toast.makeText(this, "Libere “Atalhos da tela inicial”, volte e toque de novo.", Toast.LENGTH_LONG).show();
+        } else if (!atalhos.isRequestPinShortcutSupported() || !atalhos.requestPinShortcut(new ShortcutInfo.Builder(this, ATALHO).build(), null)) {
+            dizer("Segure o ícone do app na tela inicial e arraste Anotar para fora.");
+        }
     }
 
     // ---- escolha dos toques ----
@@ -175,7 +174,7 @@ public final class PrincipalActivity extends Activity {
             @Override public void run() {
                 try {
                     Toques.escolher(c, qual, som);
-                    avisarTela();
+                    Telas.avisar();
                 } catch (IOException | RuntimeException erro) {
                     Log.w("Tarefas", "Som não copiado: " + som, erro);
                     if (podePedir && checkSelfPermission(LER_SONS) != PackageManager.PERMISSION_GRANTED) pedirSons();
@@ -193,7 +192,7 @@ public final class PrincipalActivity extends Activity {
     }
 
     private void dizer(String texto) {
-        rodar("window.recadoDoAndroid && window.recadoDoAndroid(" + JSONObject.quote(texto) + ")");
+        telas.rodar("window.recadoDoAndroid && window.recadoDoAndroid(" + JSONObject.quote(texto) + ")");
     }
 
     // ---- permissões ----
@@ -254,7 +253,7 @@ public final class PrincipalActivity extends Activity {
         boolean negou = respostas.length > 0 && respostas[0] != PackageManager.PERMISSION_GRANTED;
         // Resposta imediata quer dizer que o Android nem perguntou, porque já foi negada antes: só resta o ajuste do celular.
         if (negou && SystemClock.elapsedRealtime() - pediuEm < 500) abrirAjusteDeNotificacoes();
-        avisarTela();
+        Telas.avisar();
     }
 
     private void abrirAjusteDeNotificacoes() {
@@ -271,40 +270,5 @@ public final class PrincipalActivity extends Activity {
 
     private void abrirDetalhes() {
         startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
-    }
-
-    /** Entrega os arquivos de dentro do APK e não deixa a tela sair deles. */
-    private final class Paginas extends WebViewClient {
-        @Override
-        public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest pedido) {
-            String url = pedido.getUrl().toString();
-            if (!url.startsWith(ENDERECO)) return null;
-            String caminho = pedido.getUrl().getPath().substring(1);
-            try {
-                return new WebResourceResponse(tipo(caminho), "utf-8", getAssets().open("web/" + caminho));
-            } catch (IOException e) {
-                return new WebResourceResponse("text/plain", "utf-8", 404, "Nao encontrado", null, new ByteArrayInputStream(new byte[0]));
-            }
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest pedido) {
-            return !pedido.getUrl().toString().startsWith(ENDERECO);
-        }
-
-        @Override
-        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detalhe) {
-            recreate(); // o Android encerrou o navegador interno por falta de memória
-            return true;
-        }
-
-        private String tipo(String caminho) {
-            if (caminho.endsWith(".html")) return "text/html";
-            if (caminho.endsWith(".js")) return "text/javascript";
-            if (caminho.endsWith(".css")) return "text/css";
-            if (caminho.endsWith(".svg")) return "image/svg+xml";
-            if (caminho.endsWith(".png")) return "image/png";
-            return "application/json";
-        }
     }
 }

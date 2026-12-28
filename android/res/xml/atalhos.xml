@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aparece ao segurar o ícone do app e é o que vai para a tela inicial. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/atalho"
+        android:shortcutId="anotar"
+        android:shortcutLongLabel="@string/anotar_tarefa"
+        android:shortcutShortLabel="@string/anotar">
+        <intent
+            android:action="io.github.caiopereira_creator.tarefas.ANOTAR"
+            android:targetClass="io.github.caiopereira_creator.tarefas.PrincipalActivity"
+            android:targetPackage="io.github.caiopereira_creator.tarefas" />
+    </shortcut>
+</shortcuts>

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.AtomicFile;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -11,6 +12,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -123,6 +126,59 @@ final class Armazem {
             if (dados != null && "feita".equals(dados.optString("k")) && dados.optBoolean("feita")) saida.add(id);
         }
         return saida;
+    }
+
+    private static JSONObject dados(JSONObject estado, String id) {
+        JSONObject r = estado.optJSONObject("registros").optJSONObject(id);
+        return r == null ? null : r.optJSONObject("dados");
+    }
+
+    /**
+     * O último dia em que a pessoa usou o app, em qualquer aparelho; null se ninguém sabe. Mudar qualquer coisa também é usar,
+     * menos para quem voltou depois de dias sem usar e ainda não escolheu o que fica para hoje. A mesma conta de web/dados.js.
+     */
+    static LocalDate uso(JSONObject estado) {
+        JSONObject registros = estado.optJSONObject("registros");
+        long ultima = 0;
+        for (Iterator<String> ids = registros.keys(); ids.hasNext(); ) {
+            String id = ids.next();
+            if (!"uso".equals(id) && !Parada.AVISO.equals(id)) ultima = Math.max(ultima, registros.optJSONObject(id).optLong("em"));
+        }
+        LocalDate mudou = ultima == 0 ? null : Planejador.dataDe(ultima, ZoneId.systemDefault());
+        JSONObject uso = dados(estado, "uso");
+        if (uso == null) return mudou;
+        LocalDate dia = LocalDate.parse(uso.optString("dia"));
+        return uso.optBoolean("volta") || mudou == null || dia.isAfter(mudou) ? dia : mudou;
+    }
+
+    /** Responder a um aviso é usar o app. Grava uma vez por dia; use antes de mudar outra coisa. */
+    static void usou(JSONObject estado) throws JSONException {
+        LocalDate hoje = LocalDate.now();
+        LocalDate uso = uso(estado);
+        boolean volta = Planejador.emVolta(tarefas(estado), uso, hoje);
+        String dia = (volta ? uso : hoje).toString();
+        JSONObject ja = dados(estado, "uso");
+        if (ja != null && dia.equals(ja.optString("dia")) && volta == ja.optBoolean("volta")) return;
+        JSONObject novo = new JSONObject().put("k", "uso").put("dia", dia);
+        mudar(estado, "uso", volta ? novo.put("volta", true) : novo);
+    }
+
+    /** As tarefas da parada que já foram respondidas ou deixadas para a próxima, em qualquer aparelho. */
+    static Set<String> vistas(JSONObject estado, Parada p) {
+        Set<String> saida = new HashSet<>();
+        JSONObject r = dados(estado, Parada.AVISO);
+        if (r == null || !p.dia.toString().equals(r.optString("dia")) || !p.hora.toString().equals(r.optString("hora"))) return saida;
+        JSONArray lista = r.optJSONArray("vistas");
+        for (int i = 0; lista != null && i < lista.length(); i++) saida.add(lista.optString(i));
+        return saida;
+    }
+
+    /** O que ainda falta responder: na parada, as tarefas dela; na volta, o que ficou dos dias anteriores. */
+    static List<Tarefa> falta(JSONObject estado, Parada p) {
+        List<Tarefa> tarefas = tarefas(estado);
+        LocalDate hoje = LocalDate.now();
+        if (p.volta) return Planejador.emVolta(tarefas, uso(estado), hoje) ? Planejador.atrasadas(tarefas, hoje) : new ArrayList<Tarefa>();
+        return Planejador.faltaNaParada(tarefas, feitas(estado), uso(estado), p.dia, p.ids, vistas(estado, p), hoje);
     }
 
     static String texto(JSONObject o, String campo) {

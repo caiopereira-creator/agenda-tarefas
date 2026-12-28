@@ -15,12 +15,19 @@
   const grande = window.matchMedia('(min-width: 900px)'); // computador: a lista vira colunas e a semana, quadro
   const dedo = window.matchMedia('(pointer: coarse)'); // celular: não abrir o teclado sem precisar
   let hoje = R.dataDe(Date.now());
-  let tela = 'dia'; // dia | semana | recorrentes | responsaveis
+  let tela = 'dia'; // dia | semana | recorrentes | responsaveis | concluidas
   let dia = hoje; // o dia à mostra na tela Dia
   let diaDaSemana = hoje; // um dia da semana à mostra na tela Semana
+  let porResponsavel = lembrar('por-responsavel') === 'sim'; // a lista da tela Dia
   let soReunioes = lembrar('so-reunioes') === 'sim';
   let categoria = 'tudo'; // o filtro da tela Recorrentes
   let pessoaAberta = null;
+  // Desempenho: só no webapp, dentro de Responsáveis.
+  let noDesempenho = !Dados.nativo && lembrar('desempenho') === 'sim';
+  let periodo = ['7', '90', '0'].includes(lembrar('periodo')) ? Number(lembrar('periodo')) : 30; // em dias; 0 é tudo
+  let categoriaDoDesempenho = 'tudo';
+  let pessoaDoDesempenho = null; // null é todos; '' é o que está sem responsável
+  let ordemDaTabela = ['concluidas', -1]; // coluna e sentido
 
   // Só preferências desta tela; tarefas e reuniões ficam em dados.js.
   function lembrar(chave, valor) {
@@ -62,13 +69,13 @@
       semana: SEMANA[R.diaDaSemana(data)], semanaCurta: CURTO[R.diaDaSemana(data)],
     };
   }
-  function relativa(data) { // "hoje", "amanhã", "sáb 26/12"
+  function relativa(data) { // "hoje", "amanhã", "sáb 26/12"; de muito longe, com o ano
     const n = R.diferencaDias(data, hoje);
     if (n === 0) return 'hoje';
     if (n === 1) return 'amanhã';
     if (n === -1) return 'ontem';
     const p = partes(data);
-    return `${p.semanaCurta} ${p.curta}`;
+    return `${p.semanaCurta} ${p.curta}${Math.abs(n) > 180 ? `/${p.ano}` : ''}`;
   }
   const comHora = (data, hora) => relativa(data) + (hora ? ` às ${hora}` : '');
   function juntar(lista) {
@@ -122,15 +129,27 @@
     return p ? p.nome : '';
   }
 
+  // "Não vou fazer" e Eliminar: a tarefa sai da lista; a que se repete, só a deste dia. Sempre dá para desfazer.
+  function eliminar(t, data) {
+    const repete = t.tipo === 'recorrente';
+    const antes = repete ? registroFeita(t, data, false) : { id: t.id, dados: dadosDe(t) };
+    recado(`Eliminada: ${t.titulo}`, () => Dados.gravar([antes]));
+    Dados.gravar([{ id: antes.id, dados: Object.assign({}, antes.dados, repete ? { feita: true, pulada: true } : { excluida: true }) }]);
+  }
+
   let apagarRecado;
   window.recadoDoAndroid = recado;
-  function recado(texto) {
+  function recado(texto, desfazer) {
     const r = $('#recado');
-    r.textContent = texto;
+    const aberta = $$('dialog[open]').pop(); // a janela aberta deixa o resto da página fora de alcance: o recado entra nela, sem cobrir os botões
+    const [janela, rodape] = aberta ? [$('.janela', aberta), $('.janela > footer', aberta)] : [];
+    (janela || aberta || document.body).insertBefore(r, rodape || null);
+    trocar(r, el('span', null, texto), desfazer ? el('button', { type: 'button', onclick: () => { r.classList.remove('aparece'); desfazer(); } }, 'Desfazer') : null);
     r.classList.add('aparece');
     clearTimeout(apagarRecado);
-    apagarRecado = setTimeout(() => r.classList.remove('aparece'), 3500);
+    apagarRecado = setTimeout(() => { r.classList.remove('aparece'); desenharJanelas(); }, desfazer ? 10000 : 3500);
   }
+  const podeDesfazer = () => !!$('#recado.aparece button'); // a janela que ficou vazia espera por isso antes de fechar
 
   // ---- o que se diz de cada item ----
   const diaDoPrazo = (t) => R.diaValido(t, t.prazoData); // prazo em feriado vale no dia seguinte
@@ -143,8 +162,12 @@
     return t.prazoData ? el('strong', null, `Prazo ${comHora(diaDoPrazo(t), t.prazoHora)}`) : null;
   }
   const vezes = (n) => `${n} ${n === 1 ? 'vez' : 'vezes'}`;
+  const quantos = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+  const prazosDados = (t) => { const n = t.tipo === 'pontual' ? R.prazosAMais(t) : 0; return n ? quantos(n, 'prazo a mais', 'prazos a mais') : ''; };
   const notasDe = (item) => [
+    prazosDados(item.t),
     item.adiada && !item.feita ? `adiada ${vezes(item.adiada)}` : '',
+    item.t.guardada && !item.feita ? 'guardada' : '',
     item.t.categoria === 'pessoal' ? 'pessoal' : '',
   ];
   function ondeFica(t) { // reunião
@@ -167,11 +190,11 @@
   const marca = (item) => (item.reuniao ? el('span', { class: 'marca-reuniao' }, icone(R.lerLink(item.t.link) ? 'video' : 'local')) : caixinha(item));
   const botaoAbrir = (item, ...conteudo) => el('button', { class: 'corpo', 'data-foco': `c|${item.t.id}|${item.dia}`, onclick: () => abrirFicha(item.t, item.dia) }, conteudo);
 
-  // Cobrei aparece no que depende de outra pessoa. Nas outras tarefas ele fica dentro da ficha.
-  function botaoCobrei(item) {
+  // Cobrar agora aparece no que depende de outra pessoa ou tem prazo. Nas outras tarefas ele fica dentro da ficha.
+  function botaoCobrar(item) {
     const { t } = item;
-    if (item.reuniao || t.tipo !== 'pontual' || item.feita || !(t.responsavel || t.prazoData || t.cobrada)) return null;
-    return el('button', { class: 'cobrei', 'data-foco': `b|${t.id}`, 'aria-label': `Cobrei ${t.titulo}`, onclick: () => abrirCobrar(t) }, 'Cobrei');
+    if (item.reuniao || t.tipo !== 'pontual' || item.feita || !(R.ehCobranca(t) || t.prazoData)) return null;
+    return el('button', { class: 'cobrar', 'data-foco': `b|${t.id}`, 'aria-label': `Cobrar agora: ${t.titulo}`, onclick: () => abrirCobrar(t) }, 'Cobrar agora');
   }
   function entrar(t, data) {
     // Quem já está entrando não precisa do próximo aviso.
@@ -186,7 +209,7 @@
       onclick: (ev) => { entrar(t, data); if (Dados.nativo) { ev.preventDefault(); Dados.abrirLink(link); } },
     }, 'Entrar');
   }
-  const acaoDe = (item) => (item.reuniao ? botaoEntrar(item.t, item.dia) : botaoCobrei(item));
+  const acaoDe = (item) => (item.reuniao ? botaoEntrar(item.t, item.dia) : botaoCobrar(item));
   async function copiarLink(t) {
     let deu = true;
     try { await Dados.copiar(R.lerLink(t.link)); } catch (e) { deu = false; }
@@ -206,23 +229,39 @@
   // ---- dia ----
   function linhaDoDia(item) {
     const { t } = item;
+    const dono = porResponsavel ? '' : nomeDe(t); // no agrupado, o nome já está no título do grupo
     if (!grande.matches) {
       return el('li', { class: classes('linha', item) }, marca(item),
-        botaoAbrir(item, titulo(t), linhaDeTexto(horario(item), item.reuniao ? ondeFica(t) : nomeDe(t), notasDe(item)), prazoDe(item)), acaoDe(item));
+        botaoAbrir(item, titulo(t), linhaDeTexto(horario(item), item.reuniao ? ondeFica(t) : dono, notasDe(item)), prazoDe(item)), acaoDe(item));
     }
     return el('li', { class: classes('linha', item) }, marca(item), el('span', { class: 'hora' }, horario(item)), botaoAbrir(item, titulo(t)),
-      el('span', { class: 'dono' }, nomeDe(t)), el('span', { class: 'notas' }, prazoDe(item), linhaDeTexto(item.reuniao ? ondeFica(t) : '', notasDe(item))), acaoDe(item));
+      el('span', { class: 'dono' }, dono), el('span', { class: 'notas' }, prazoDe(item), linhaDeTexto(item.reuniao ? ondeFica(t) : '', notasDe(item))), acaoDe(item));
+  }
+  // Os grupos da lista: por horário ou, com um grupo para cada pessoa, por responsável.
+  function gruposDoDia(abertos) {
+    if (!porResponsavel) return [['Com horário', abertos.filter((i) => i.hora)], ['Sem horário', abertos.filter((i) => !i.hora)]];
+    const { pessoas } = Dados.listas();
+    const tarefas = abertos.filter((i) => !i.reuniao);
+    return [['Reuniões', abertos.filter((i) => i.reuniao)], ...pessoas.map((p) => [p.nome, tarefas.filter((i) => i.t.responsavel === p.id)]),
+      ['Sem responsável', tarefas.filter((i) => !nomeDe(i.t))]];
   }
   function telaDia() {
-    const itens = R.agendaDoDia(Dados.listas(), dia, hoje);
+    const listas = Dados.listas();
+    const itens = R.agendaDoDia(listas, dia, hoje);
     const abertos = itens.filter((i) => !i.feita);
-    const grupo = (nome, lista) => (lista.length ? el('section', null, el('h2', null, nome), el('ul', null, lista.map(linhaDoDia))) : null);
+    const grupo = ([nome, lista]) => (lista.length ? el('section', null, el('h2', null, nome, porResponsavel ? el('span', null, String(lista.length)) : null), el('ul', null, lista.map(linhaDoDia))) : null);
     const folga = R.feriado(dia);
     const nada = () => (folga ? vazio(`Feriado: ${folga}`, dia < hoje ? '' : `As tarefas da Sirtec ficam para ${relativa(R.diaValido({}, dia))}.`)
       : vazio(dia === hoje ? 'Nada marcado para hoje' : 'Nada marcado neste dia'));
-    return el('div', { class: 'rolagem', 'data-chave': `dia|${dia}` }, faltaLiberar(),
-      el('div', { class: 'folha-do-dia' }, itens.length ? oFeriado(dia) : nada(),
-        grupo('Com horário', abertos.filter((i) => i.hora)), grupo('Sem horário', abertos.filter((i) => !i.hora)), grupo('Feitas', itens.filter((i) => i.feita))));
+    const guardadas = dia === hoje ? listas.tarefas.filter((t) => t.guardada && !t.concluidaEm).length : 0;
+    return [
+      listas.pessoas.length || (dia !== hoje && !grande.matches) ? el('div', { class: 'filtros' },
+        listas.pessoas.length ? alternar('Agrupar', [[false, 'Por horário'], [true, 'Por responsável']], porResponsavel, (v) => { porResponsavel = v; lembrar('por-responsavel', v ? 'sim' : 'nao'); }) : null,
+        grande.matches || dia === hoje ? null : botaoHoje()) : null,
+      el('div', { class: 'rolagem', 'data-chave': `dia|${dia}` }, faltaLiberar(), dia === hoje ? [chamadoDaVolta(), ofertaDoAtalho()] : null,
+        el('div', { class: 'folha-do-dia' }, itens.length ? oFeriado(dia) : nada(), gruposDoDia(abertos).map(grupo), grupo(['Feitas', itens.filter((i) => i.feita)])),
+        guardadas ? el('button', { class: 'guardadas', 'data-foco': 'guardadas', onclick: abrirGuardadas }, `Guardadas (${guardadas})`, icone('depois')) : null),
+    ];
   }
 
   // ---- semana ----
@@ -255,7 +294,7 @@
 
   // ---- recorrentes e responsáveis ----
   function telaRecorrentes() {
-    const { tarefas, feitas } = Dados.listas();
+    const { tarefas } = Dados.listas();
     const todas = tarefas.filter(R.repete);
     const misturadas = new Set(todas.map((t) => t.categoria)).size > 1;
     if (!misturadas) categoria = 'tudo';
@@ -265,11 +304,12 @@
       misturadas ? el('div', { class: 'filtros' }, alternar('Mostrar', [['tudo', 'Tudo'], ['sirtec', 'Sirtec'], ['pessoal', 'Pessoal']], categoria, (v) => { categoria = v; })) : null,
       el('div', { class: 'rolagem', 'data-chave': 'recorrentes' }, el('ul', { class: 'recorrentes' }, lista.map((t) => el('li', { class: 'linha' }, el('span', { class: `bolinha ${t.importancia}` }),
         el('button', { class: 'corpo', 'data-foco': `r|${t.id}`, onclick: () => abrirFicha(t) }, titulo(t), linhaDeTexto(t.hora ? `${repeticao(t)} às ${t.hora}` : repeticao(t), nomeDe(t), notasDe({ t }))),
-        el('ul', { class: 'historico', 'aria-label': 'Últimas vezes' }, R.ultimasOcorrencias(t, feitas, hoje, 7).map((o) => {
+        el('ul', { class: 'historico', 'aria-label': 'Últimas vezes' }, R.ultimasOcorrencias(t, Dados.listas(), hoje, 7).map((o) => {
           const curta = partes(o.dia).curta;
-          const estado = o.feita ? 'feita' : o.dia === hoje ? 'falta fazer hoje' : 'não feita';
-          return el('li', { class: o.feita ? 'sim' : o.dia === hoje ? 'falta' : 'nao', title: `${curta}: ${estado}`, 'aria-label': `${curta}: ${estado}` },
-            el('b', null, o.feita ? icone('visto') : o.dia === hoje ? null : icone('fechar')), t.frequencia === 'mensal' ? curta : String(Number(o.dia.slice(8))));
+          const falta = o.dia === hoje && !o.pulada;
+          const estado = o.feita ? 'feita' : falta ? 'falta fazer hoje' : 'não feita';
+          return el('li', { class: o.feita ? 'sim' : falta ? 'falta' : 'nao', title: `${curta}: ${estado}`, 'aria-label': `${curta}: ${estado}` },
+            el('b', null, o.feita ? icone('visto') : falta ? null : icone('fechar')), t.frequencia === 'mensal' ? curta : String(Number(o.dia.slice(8))));
         })))))),
     ];
   }
@@ -279,39 +319,180 @@
     const listas = Dados.listas();
     const por = R.abertasPorPessoa(listas);
     const agora = R.horaDe(Date.now());
-    const contar = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
-    const quantas = (n) => contar(n, 'tarefa', 'tarefas');
+    const quantas = (n) => quantos(n, 'tarefa', 'tarefas');
     const itemDe = (t) => {
       const s = t.tipo === 'pontual' ? R.situacao(t, hoje) : { data: hoje, adiada: 0 };
-      return { t, dia: s.data, hora: t.hora || null, feita: false, adiada: s.adiada, desde: t.responsavel ? R.devendoDesde(t, hoje, agora, listas.feitas) : null, cobrancas: R.vezesCobrada(t) };
+      return { t, dia: s.data, hora: t.hora || null, feita: false, adiada: s.adiada, desde: t.responsavel ? R.devendoDesde(t, hoje, agora, listas.feitas) : null };
     };
     const ordem = (i) => (i.desde ? `0${i.desde}` : `1${i.dia}`) + (i.hora || '99');
     const resumir = (id, pessoa) => {
       const itens = por[id].map(itemDe).sort((a, b) => (ordem(a) < ordem(b) ? -1 : 1));
-      return { id, pessoa, itens, devendo: itens.filter((i) => i.desde).length, cobrancas: itens.reduce((n, i) => n + i.cobrancas, 0) };
+      return { id, pessoa, itens, devendo: itens.filter((i) => i.desde).length, aMais: itens.reduce((n, i) => n + (i.t.tipo === 'pontual' ? R.prazosAMais(i.t) : 0), 0) };
     };
     const tarefa = (i) => el('li', { class: 'linha' }, el('span', { class: `bolinha ${i.t.importancia}` }),
       el('button', { class: 'corpo', 'data-foco': `c|${i.t.id}`, onclick: () => abrirFicha(i.t, i.t.tipo === 'pontual' ? i.dia : null) },
-        titulo(i.t), linhaDeTexto(i.t.tipo === 'recorrente' ? repeticao(i.t) + (i.hora ? ` às ${i.hora}` : '') : comHora(i.dia, i.hora), notasDe(i), i.cobrancas ? `cobrada ${vezes(i.cobrancas)}` : ''),
+        titulo(i.t), linhaDeTexto(i.t.tipo === 'recorrente' ? repeticao(i.t) + (i.hora ? ` às ${i.hora}` : '') : comHora(i.dia, i.hora), notasDe(i)),
         i.desde ? el('strong', { class: 'venceu' }, `Devendo desde ${relativa(i.desde)}`) : prazoDe(i)),
-      botaoCobrei(i));
-    const cartao = ({ id, pessoa, itens, devendo, cobrancas }) => {
+      botaoCobrar(i));
+    const cartao = ({ id, pessoa, itens, devendo, aMais }) => {
       const aberta = pessoaAberta === id;
       return el('li', { class: `pessoa${pessoa ? '' : ' ninguem'}` },
         el('button', { class: 'cabeca', 'aria-expanded': String(aberta), 'data-foco': `p|${id}`, onclick: () => { pessoaAberta = aberta ? null : id; desenhar(); } },
           el('span', { class: 'nome' }, el('span', { class: 'titulo' }, pessoa ? pessoa.nome : 'Sem responsável'),
-            pessoa ? linhaDeTexto(devendo ? quantas(itens.length) : '', cobrancas ? contar(cobrancas, 'cobrança', 'cobranças') : '') : null),
+            pessoa ? linhaDeTexto(devendo ? quantas(itens.length) : '', aMais ? quantos(aMais, 'prazo a mais', 'prazos a mais') : '') : null),
           el('span', { class: `quantas${devendo ? ' devendo' : ''}` }, devendo ? `${devendo} devendo` : quantas(itens.length)), icone('abre')),
         aberta ? el('div', { class: 'aberta' }, itens.length ? el('ul', null, itens.map(tarefa)) : el('p', { class: 'nada' }, 'Nenhuma tarefa em aberto.'),
           pessoa ? el('button', { class: 'editar', 'data-foco': `x|${id}`, onclick: () => abrirPessoa(pessoa) }, 'Editar nome ou excluir') : null) : null);
     };
     const todos = listas.pessoas.map((p) => resumir(p.id, p));
     const grupo = (nome, lista) => (lista.length ? el('section', null, nome ? el('h2', null, nome) : null, el('ul', null, lista.map(cartao))) : null);
-    return el('div', { class: 'rolagem', 'data-chave': 'responsaveis' },
+    return [trocarParaDesempenho(), el('div', { class: 'rolagem', 'data-chave': 'responsaveis' },
       el('button', { class: 'cadastrar', 'data-foco': 'cadastrar', onclick: () => abrirPessoa(null) }, icone('mais'), 'Cadastrar responsável'),
       todos.length || por[''].length ? el('div', { class: 'pessoas' },
         grupo('Devendo', todos.filter((x) => x.devendo).sort((a, b) => b.devendo - a.devendo)), grupo('Em dia', todos.filter((x) => !x.devendo)), grupo('', por[''].length ? [resumir('', null)] : []))
-        : vazio('Nenhum responsável cadastrado', 'Cadastre as pessoas para escolher o nome delas nas tarefas.'));
+        : vazio('Nenhum responsável cadastrado', 'Cadastre as pessoas para escolher o nome delas nas tarefas.'))];
+  }
+
+  // ---- desempenho: só no webapp, dentro de Responsáveis ----
+  const escolherVista = () => alternar('Ver', [[false, 'Tarefas de cada um'], [true, 'Desempenho']], noDesempenho, (v) => { noDesempenho = v; doComeco = true; lembrar('desempenho', v ? 'sim' : 'nao'); });
+  const trocarParaDesempenho = () => (Dados.nativo ? null : el('div', { class: 'filtros' }, escolherVista()));
+  const numero = (x, casas = 0) => x.toLocaleString('pt-BR', { maximumFractionDigits: casas });
+  const emDias = (ms) => ms / (24 * 60 * R.MINUTO);
+  const quantoTempo = (ms) => (ms == null ? '–' : ms < 60 * R.MINUTO ? 'menos de 1 hora' : emDias(ms) < 1 ? quantos(Math.round(ms / (60 * R.MINUTO)), 'hora', 'horas')
+    : `${numero(emDias(ms), 1)} ${numero(emDias(ms), 1) === '1' ? 'dia' : 'dias'}`);
+  const porCento = (x) => (x.concluidas ? `${Math.round((100 * x.noPrazo) / x.concluidas)}%` : '–');
+  const nomeNoDesempenho = (p) => (p.id ? p.nome + (p.excluida ? ' (excluído)' : '') : 'Você');
+  const painel = (classe, nome, ...conteudo) => el('section', { class: `painel ${classe}` }, el('h2', null, nome), conteudo);
+  const medida = (parte, todo) => el('span', { class: 'medida' }, el('span', { style: `width:${todo ? (100 * parte) / todo : 0}%` }));
+
+  function telaDesempenho() {
+    Dados.buscarHistorico();
+    const r = Desempenho.calcular(Dados.tudo(), { hoje, hora: R.horaDe(Date.now()), dias: periodo || null, categoria: categoriaDoDesempenho, pessoa: pessoaDoDesempenho });
+    const escolher = (id) => { pessoaDoDesempenho = pessoaDoDesempenho === id ? null : id; desenhar(); };
+    const pessoas = el('select', { 'aria-label': 'Responsável', 'data-foco': 'desempenho-pessoa', onchange: (ev) => { pessoaDoDesempenho = ev.target.value === 'todos' ? null : ev.target.value; desenhar(); } },
+      el('option', { value: 'todos' }, 'Todos os responsáveis'), r.pessoas.map((p) => el('option', { value: p.id }, p.id ? nomeNoDesempenho(p) : 'Você (sem responsável)')));
+    pessoas.value = pessoaDoDesempenho == null ? 'todos' : pessoaDoDesempenho;
+    const temNumeros = r.totais.tarefas || r.totais.pendentes || r.rotina.length || pessoaDoDesempenho != null;
+    return [
+      el('div', { class: 'filtros varios' }, escolherVista(),
+        alternar('Período', [[7, '7 dias'], [30, '30 dias'], [90, '90 dias'], [0, 'Tudo']], periodo, (v) => { periodo = v; lembrar('periodo', v); }),
+        alternar('Categoria', [['tudo', 'Tudo'], ['sirtec', 'Sirtec'], ['pessoal', 'Pessoal']], categoriaDoDesempenho, (v) => { categoriaDoDesempenho = v; }), pessoas),
+      el('div', { class: 'rolagem', 'data-chave': 'desempenho' }, !temNumeros ? vazio('Nenhum número neste período', 'Eles aparecem conforme as tarefas forem concluídas ou adiadas.') : el('div', { class: 'desempenho' },
+        Dados.semHistorico ? el('p', { class: 'ajuda' }, 'Sem internet: estes números são só dos últimos 45 dias.') : null,
+        el('p', { class: 'leitura' }, Desempenho.emResumo(r).join(' ')), numerosDoPeriodo(r), quemMaisAdia(r, escolher), concluidasNoTempo(r), tabelaPorPessoa(r, escolher),
+        maisAdiadas(r), el('div', { class: 'ao-lado' }, porImportancia(r), oQueSeRepete(r)),
+        el('p', { class: 'ajuda' }, 'Adiada é a tarefa que passou do prazo sem ficar pronta ou ganhou outro prazo; sem prazo, a que foi para outro dia. No prazo é a que ficou pronta até o primeiro prazo ou, sem prazo, no dia marcado. Sábado, domingo e feriado não contam para o que é da Sirtec.'))),
+    ];
+  }
+  function numerosDoPeriodo({ totais, antes }) {
+    const era = (f) => (antes ? `${periodo} dias antes: ${f(antes)}` : '');
+    const numeros = [
+      ['Concluídas', numero(totais.concluidas), era((x) => numero(x.concluidas))],
+      ['No prazo', porCento(totais), [totais.concluidas ? `${totais.noPrazo} de ${totais.concluidas}` : '', era(porCento)]],
+      ['Adiadas', numero(totais.adiadas), [totais.tarefas ? `de ${quantos(totais.tarefas, 'tarefa', 'tarefas')}` : '', era((x) => numero(x.adiadas))]],
+      ['Prazos a mais', numero(totais.prazosAMais), era((x) => numero(x.prazosAMais))],
+      ['Tempo até concluir', quantoTempo(totais.tempo), era((x) => quantoTempo(x.tempo))],
+      ['Em aberto hoje', numero(totais.pendentes), totais.atrasadas ? quantos(totais.atrasadas, 'atrasada', 'atrasadas') : totais.pendentes ? 'nenhuma atrasada' : ''],
+    ];
+    return el('dl', { class: 'numeros' }, numeros.map(([nome, valor, resto]) => el('div', null, el('dt', null, nome), el('dd', null, valor), [resto].flat().filter(Boolean).map((x) => el('dd', { class: 'era' }, x)))));
+  }
+  function quemMaisAdia(r, escolher) {
+    const adiaram = Desempenho.quemAdia(r).slice(0, 8);
+    const nenhum = r.pessoas.filter((p) => p.tarefas && !p.adiadas).map(nomeNoDesempenho);
+    const maior = Math.max(...adiaram.map((p) => p.tarefas));
+    const largura = (n) => `width:calc((100% - 76px) * ${n / maior})`;
+    return painel('quem', 'Quem mais adia', adiaram.length ? [
+      el('p', { class: 'legenda' }, el('span', { class: 'atrasou' }), 'Adiadas', el('span', { class: 'resto' }), 'Sem adiar'),
+      el('ul', { class: 'barras' }, adiaram.map((p) => el('li', null, el('button', {
+        class: pessoaDoDesempenho == null || pessoaDoDesempenho === p.id ? '' : 'apagada', 'aria-pressed': String(pessoaDoDesempenho === p.id), 'data-foco': `q|${p.id}`, onclick: () => escolher(p.id),
+      }, el('span', { class: 'nome' }, nomeNoDesempenho(p), el('small', null, p.atraso ? quantos(p.atraso, 'dia de atraso', 'dias de atraso') : quantos(p.prazosAMais, 'prazo a mais', 'prazos a mais'))),
+      el('span', { class: 'trilho' }, el('span', { class: 'atrasou', style: largura(p.adiadas) }), p.tarefas > p.adiadas ? el('span', { class: 'resto', style: largura(p.tarefas - p.adiadas) }) : null, el('b', null, `${p.adiadas} de ${p.tarefas}`))))))]
+      : el('p', { class: 'nada' }, 'Nenhuma tarefa adiada neste período.'),
+    adiaram.length && nenhum.length ? el('p', { class: 'ajuda' }, `Sem nenhuma adiada: ${juntar(nenhum)}.`) : null);
+  }
+  function concluidasNoTempo(r) {
+    const total = (x) => x.noPrazo + x.fora;
+    const maior = Math.max(1, ...r.tempo.map(total));
+    const curta = (d) => partes(d).curta;
+    const quando = (x) => (x.passo === 'mes' ? `${maiuscula(partes(x.de).mes)} de ${partes(x.de).ano}` : x.de === x.ate ? `${partes(x.de).semanaCurta} ${curta(x.de)}` : `${curta(x.de)} a ${curta(x.ate)}`);
+    const embaixo = (x) => (x.passo === 'mes' ? partes(x.de).mes.slice(0, 3) : x.passo === 'dia' ? partes(x.de).semanaCurta : curta(x.de));
+    const salto = Math.ceil(r.tempo.length / 9); // com muitas colunas, só algumas levam o nome
+    const altura = (n) => `height:${(100 * n) / maior}%`;
+    const passo = { dia: 'por dia', semana: 'por semana', mes: 'por mês' }[r.tempo[0].passo];
+    return painel('tempo', `Concluídas ${passo}`, r.totais.concluidas ? [
+      el('p', { class: 'legenda' }, el('span', { class: 'certas' }), 'No prazo', el('span', { class: 'atrasou' }), 'Fora do prazo'),
+      el('ol', { class: 'colunas' }, r.tempo.map((x, i) => {
+        const conta = `${x.noPrazo} no prazo, ${x.fora} fora do prazo`;
+        return el('li', { tabindex: '0', 'aria-label': `${quando(x)}: ${quantos(total(x), 'concluída', 'concluídas')}, ${conta}` },
+          el('span', { class: 'pilha' }, r.tempo.length <= 14 || total(x) === maior ? el('b', null, total(x) ? numero(total(x)) : '') : null,
+            x.fora ? el('span', { class: 'atrasou', style: altura(x.fora) }) : null, x.noPrazo ? el('span', { class: 'certas', style: altura(x.noPrazo) }) : null),
+          el('small', null, (r.tempo.length - 1 - i) % salto ? '' : embaixo(x)),
+          el('span', { class: 'dica', role: 'presentation' }, el('strong', null, quando(x)), conta));
+      }))] : el('p', { class: 'nada' }, 'Nenhuma tarefa concluída neste período.'));
+  }
+  const COLUNAS = [ // nome no cálculo, título, o que aparece, o que ordena
+    ['nome', 'Responsável', nomeNoDesempenho, nomeNoDesempenho],
+    ['concluidas', 'Concluídas', (p) => numero(p.concluidas)],
+    ['noPrazo', 'No prazo', porCento, (p) => (p.concluidas ? p.noPrazo / p.concluidas : -1)],
+    ['tempo', 'Tempo até concluir', (p) => quantoTempo(p.tempo), (p) => (p.tempo == null ? -1 : p.tempo)],
+    ['adiadas', 'Adiadas', (p) => numero(p.adiadas)],
+    ['atraso', 'Dias de atraso', (p) => numero(p.atraso)],
+    ['prazosAMais', 'Prazos a mais', (p) => numero(p.prazosAMais)],
+    ['pendentes', 'Em aberto', (p) => numero(p.pendentes)],
+    ['atrasadas', 'Atrasadas', (p) => numero(p.atrasadas)],
+  ];
+  function tabelaPorPessoa(r, escolher) {
+    const [qual, sentido] = ordemDaTabela;
+    const [, , , ordenar = (p) => p[qual]] = COLUNAS.find(([c]) => c === qual);
+    const linhas = [...r.pessoas].sort((a, b) => {
+      const [x, y] = [ordenar(a), ordenar(b)];
+      return (typeof x === 'string' ? x.localeCompare(y, 'pt-BR') : x - y) * sentido || a.nome.localeCompare(b.nome, 'pt-BR');
+    });
+    const copiar = async () => {
+      const valor = (c, p, mostra) => (c === 'tempo' ? (p.tempo == null ? '' : numero(emDias(p.tempo), 1)) : mostra(p));
+      const texto = [COLUNAS.map(([c, nome]) => (c === 'tempo' ? `${nome} (dias)` : nome)), ...linhas.map((p) => COLUNAS.map(([c, , mostra]) => valor(c, p, mostra)))].map((l) => l.join('\t')).join('\n');
+      let deu = true;
+      try { await Dados.copiar(texto); } catch (e) { deu = false; }
+      recado(deu ? 'Tabela copiada. Cole no Excel.' : 'O navegador não deixou copiar');
+    };
+    return painel('por-pessoa', 'Por responsável', el('button', { class: 'copiar', 'data-foco': 'copiar-tabela', onclick: copiar }, icone('copiar'), 'Copiar para o Excel'),
+      el('div', { class: 'rola-de-lado' }, el('table', null, el('thead', null, el('tr', null, COLUNAS.map(([c, nome]) => el('th', { scope: 'col', 'aria-sort': c === qual ? (sentido > 0 ? 'ascending' : 'descending') : false },
+        el('button', { 'data-foco': `o|${c}`, onclick: () => { ordemDaTabela = [c, c === qual ? -sentido : c === 'nome' ? 1 : -1]; desenhar(); } }, nome, c === qual ? icone('abre') : null))))),
+      el('tbody', null, linhas.map((p) => el('tr', { class: pessoaDoDesempenho === p.id ? 'escolhida' : '' }, COLUNAS.map(([c, , mostra]) => (c === 'nome'
+        ? el('th', { scope: 'row' }, el('button', { 'aria-pressed': String(pessoaDoDesempenho === p.id), 'data-foco': `n|${p.id}`, onclick: () => escolher(p.id) }, mostra(p)))
+        : el('td', null, mostra(p), c === 'noPrazo' && p.concluidas ? el('small', null, `${p.noPrazo} de ${p.concluidas}`) : c === 'adiadas' && p.tarefas ? el('small', null, `de ${p.tarefas}`) : null)))))))));
+  }
+  function maisAdiadas(r) {
+    return painel('adiadas', 'Mais adiadas, ainda em aberto', r.maisAdiadas.length ? el('ul', null, r.maisAdiadas.map((x) => el('li', { class: 'linha' }, el('span', { class: `bolinha ${x.t.importancia}` }),
+      el('button', { class: 'corpo', 'data-foco': `c|${x.t.id}`, onclick: () => abrirFicha(x.t, R.situacao(x.t, hoje).data) }, titulo(x.t),
+        linhaDeTexto(nomeDe(x.t), x.atrasos.length ? quantos(x.atrasos.length, 'dia de atraso', 'dias de atraso') : '', prazosDados(x.t)),
+        x.desde ? el('strong', { class: 'venceu' }, `${nomeDe(x.t) ? 'Devendo' : 'Atrasada'} desde ${relativa(x.desde)}`) : null), botaoCobrar({ t: x.t })))) : el('p', { class: 'nada' }, 'Nenhuma tarefa adiada em aberto.'));
+  }
+  const porImportancia = (r) => painel('', 'No prazo, por importância', el('ul', { class: 'medidas' }, r.importancia.map((x) => el('li', null, el('span', { class: 'nome' }, el('i', { class: `bolinha ${x.qual}` }), maiuscula(IMPORTANCIA[x.qual])),
+    medida(x.noPrazo, x.concluidas), el('b', null, x.concluidas ? `${x.noPrazo} de ${x.concluidas}` : 'nenhuma')))));
+  const oQueSeRepete = (r) => painel('', 'O que se repete', r.rotina.length ? el('ul', { class: 'medidas' }, r.rotina.slice(0, 8).map((x) => el('li', null,
+    el('span', { class: 'nome' }, x.t.titulo, el('small', null, [maiuscula(repeticao(x.t)), nomeDe(x.t)].filter(Boolean).join(', '))), medida(x.feitas, x.previstas), el('b', null, `${x.feitas} de ${x.previstas}`)))) : el('p', { class: 'nada' }, 'Nada que se repete neste período.'));
+
+  // ---- concluídas: as mais recentes primeiro. O que se repete tem o histórico na tela Recorrentes. ----
+  function telaConcluidas() {
+    const feitas = Dados.listas().tarefas.filter((t) => t.tipo === 'pontual' && t.concluidaEm).sort((a, b) => b.concluidaEm - a.concluidaEm);
+    if (!feitas.length) return vazio('Nenhuma tarefa concluída', 'As dos últimos 45 dias aparecem aqui.');
+    const dias = [];
+    for (const t of feitas) {
+      const data = R.dataDe(t.concluidaEm);
+      if (!dias.length || dias[dias.length - 1].data !== data) dias.push({ data, lista: [] });
+      dias[dias.length - 1].lista.push(t);
+    }
+    const linha = (data) => (t) => {
+      const hora = R.horaDe(t.concluidaEm);
+      const resto = [prazosDados(t) || (R.ehCobranca(t) || t.prazoData ? 'nenhum prazo a mais' : ''), t.categoria === 'pessoal' ? 'pessoal' : ''];
+      const abrir = (...conteudo) => el('button', { class: 'corpo', 'data-foco': `c|${t.id}`, onclick: () => abrirFicha(t, data) }, titulo(t), conteudo);
+      const caixa = caixinha({ t, dia: data, feita: true });
+      if (!grande.matches) return el('li', { class: 'linha' }, caixa, abrir(linhaDeTexto(hora, nomeDe(t), resto)));
+      return el('li', { class: 'linha' }, caixa, el('span', { class: 'hora' }, hora), abrir(), el('span', { class: 'dono' }, nomeDe(t)), el('span', { class: 'notas' }, linhaDeTexto(resto)));
+    };
+    return el('div', { class: 'rolagem', 'data-chave': 'concluidas' }, el('div', { class: 'folha-do-dia' }, dias.map(({ data, lista }) => el('section', null,
+      el('h2', null, data === hoje ? 'Hoje' : data === R.somarDias(hoje, -1) ? 'Ontem' : tituloDoDia(data), el('span', null, String(lista.length))), el('ul', null, lista.map(linha(data)))))));
   }
 
   // ---- APK: o que falta liberar para o alarme funcionar ----
@@ -335,6 +516,12 @@
           el('p', { class: 'ajuda' }, 'Apareceu “Configuração restrita”? Abra as informações do app, toque nos três pontos e em “Permitir configurações restritas”. Depois volte aqui e libere.'),
           el('button', { onclick: () => Dados.liberar('app') }, 'Informações do app')] : null,
         jaAbriu.has(qual) && qual.startsWith('xiaomi') ? el('button', { onclick: () => Dados.jaLiberei(qual) }, 'Já liberei') : null))));
+  }
+
+  function ofertaDoAtalho() {
+    if (!Dados.nativo || !Dados.oferecerAtalho) return null;
+    return el('section', { class: 'liberar' }, el('strong', null, 'Atalho Anotar na tela inicial'), el('p', { class: 'ajuda' }, 'Um ícone que abre direto no campo de escrever, com o teclado.'),
+      el('div', { class: 'acoes' }, el('button', { onclick: () => Dados.criarAtalho() }, 'Criar atalho'), el('button', { onclick: () => Dados.jaLiberei('atalho') }, 'Agora não')));
   }
 
   function textoSincronia() {
@@ -367,14 +554,16 @@
     $('#app').hidden = !Dados.dentro;
     if (!Dados.dentro) { desenhado = null; mostrarEntrada(); return; }
     entradaPronta = false;
+    desenharJanelas();
+    if (Dados.resposta) return; // por cima do bloqueio só aparece o que é para responder
 
     const problema = Dados.situacao === 'sem_internet' || Dados.situacao === 'erro';
     $('#sincronia').hidden = !problema;
     $('#sincronia').textContent = problema ? textoSincronia() : '';
     if ($('#ajustes').open) desenharAjustes();
 
-    const { tarefas, reunioes, pessoas, feitas } = Dados.listas();
-    const novo = JSON.stringify([tela, dia, semanaDe(diaDaSemana)[0], soReunioes, categoria, pessoaAberta, grande.matches, Dados.permissoes, [...jaAbriu], R.horaDe(Date.now()), hoje, tarefas, reunioes, pessoas, [...feitas]]);
+    const { tarefas, reunioes, pessoas, feitas, puladas, uso } = Dados.listas();
+    const novo = JSON.stringify([tela, dia, semanaDe(diaDaSemana)[0], porResponsavel, soReunioes, categoria, pessoaAberta, grande.matches, noDesempenho && [periodo, categoriaDoDesempenho, pessoaDoDesempenho, ordemDaTabela, Dados.historicoDe, Dados.semHistorico], Dados.permissoes, Dados.nativo && Dados.oferecerAtalho, [...jaAbriu], R.horaDe(Date.now()), hoje, tarefas, reunioes, pessoas, [...feitas], [...puladas], uso]);
     if (novo === desenhado && !doComeco) return;
     desenhado = novo;
 
@@ -385,10 +574,11 @@
     const semana = semanaDe(diaDaSemana);
     const seta = (n, nome, qual) => el('button', { class: 'so-icone', 'aria-label': nome, 'data-foco': `s|${n}`, onclick: () => andar(n) }, icone(qual));
     const TELAS = {
-      dia: () => [tituloDoDia(dia), [seta(-1, 'Dia anterior', 'antes'), seta(1, 'Próximo dia', 'depois')], dia !== hoje, [grande.matches || dia === hoje ? null : el('div', { class: 'filtros' }, botaoHoje()), telaDia()]],
+      dia: () => [tituloDoDia(dia), [seta(-1, 'Dia anterior', 'antes'), seta(1, 'Próximo dia', 'depois')], dia !== hoje, telaDia()],
       semana: () => [tituloDaSemana(semana), [seta(-1, 'Semana anterior', 'antes'), seta(1, 'Próxima semana', 'depois')], !semana.includes(hoje), telaSemana(semana)],
       recorrentes: () => ['Recorrentes', null, false, telaRecorrentes()],
-      responsaveis: () => ['Responsáveis', null, false, telaResponsaveis()],
+      responsaveis: () => (noDesempenho ? ['Desempenho', null, false, telaDesempenho()] : ['Responsáveis', null, false, telaResponsaveis()]),
+      concluidas: () => ['Concluídas', null, false, telaConcluidas()],
     };
     const [nome, setas, longe, corpo] = TELAS[tela]();
     trocar($('#topo'), el('h1', null, nome), setas, longe && grande.matches ? botaoHoje() : null,
@@ -409,12 +599,55 @@
     $$('.abas [data-tela]').forEach((b) => (b.dataset.tela === tela ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   }
 
-  // ---- anotar: abre a ficha já começada. O texto só sai do campo depois de salvar. ----
+  // ---- anotar: a frase vira tarefa na hora. Campo vazio e link de reunião abrem a ficha. ----
+  const ultimaCategoria = () => lembrar('ultima-categoria') || 'sirtec';
+  const diaDaTela = () => (tela === 'dia' && dia > hoje ? dia : hoje); // onde entra o que é anotado sem dizer o dia
+  let anotada = null; // o que acabou de ser anotado: { id, frase }
+  let sumirAnotada;
   function anotar(ev) {
     ev.preventDefault();
     const campo = $('#anotar-texto');
-    if (dedo.matches) campo.blur(); // senão o teclado volta quando a ficha fecha
-    abrirFicha(null, null, R.lerAnotacao(campo.value));
+    const frase = campo.value;
+    if (dedo.matches) document.activeElement.blur(); // sem o teclado, dá para ver o que foi entendido
+    let d = R.lerAnotacao(frase);
+    if (d.k === 'tarefa' && d.titulo) d = Object.assign({ k: 'tarefa' }, R.lerFrase(frase, Dados.listas().pessoas, hoje, R.horaDe(Date.now()), diaDaTela(), ultimaCategoria()));
+    if (d.k === 'reuniao' || !d.titulo) { fecharAnotada(); abrirFicha(null, null, d); return; } // o texto só sai do campo depois de salvar
+    const id = novoId();
+    Dados.gravar([{ id, dados: Object.assign(d, { tipo: 'pontual', categoria: ultimaCategoria(), criadaEm: Date.now(), adiada: 0, concluidaEm: null }) }]);
+    campo.value = '';
+    if (tela === 'semana') diaDaSemana = d.data;
+    anotada = { id, frase };
+    desenharAnotada();
+    desenhar();
+    clearTimeout(sumirAnotada);
+    sumirAnotada = setTimeout(fecharAnotada, 30000);
+  }
+  function fecharAnotada() {
+    anotada = null;
+    desenharAnotada();
+  }
+  // Mostra o que o app entendeu da frase, com Editar e Desfazer.
+  function desenharAnotada() {
+    const t = anotada && achar(anotada.id);
+    $('#anotada').hidden = !t;
+    if (!t) return;
+    const entendi = [nomeDe(t), maiuscula(comHora(R.diaValido(t, t.data), t.hora)), t.prazoData ? `Prazo ${comHora(diaDoPrazo(t), t.prazoHora)}` : '', t.importancia === 'alta' ? 'Importante' : ''];
+    trocar($('#anotada'),
+      el('strong', null, t.titulo),
+      el('button', { class: 'so-icone', 'aria-label': 'Fechar', onclick: fecharAnotada }, icone('fechar')),
+      el('ul', { class: 'etiquetas' }, entendi.filter(Boolean).map((x) => el('li', { class: x === 'Importante' ? 'importante' : '' }, x))),
+      el('p', { class: 'ajuda' }, explicar(t)),
+      el('div', { class: 'acoes' },
+        el('button', { onclick: () => { fecharAnotada(); abrirFicha(t, t.data); } }, 'Editar'),
+        el('button', { onclick: desfazerAnotada }, 'Desfazer')));
+  }
+  function desfazerAnotada() {
+    const { id, frase } = anotada;
+    const t = achar(id);
+    fecharAnotada();
+    if (t) Dados.gravar([{ id, dados: Object.assign(dadosDe(t), { excluida: true }) }]);
+    if (!$('#anotar-texto').value) $('#anotar-texto').value = frase; // volta para o campo, para corrigir
+    recado('Anotação desfeita');
   }
 
   // ---- ficha: tarefa ou reunião ----
@@ -447,33 +680,51 @@
 
     const marcados = $$('#ficha [name=dia]:checked').map((c) => c.getAttribute('aria-label').toLowerCase());
     $('#f-dias-marcados').textContent = marcados.length ? `Repete ${juntar(marcados)}.` : 'Nenhum dia marcado.';
+    mostrarSe('#f-guardada', editando && editando.guardada);
 
-    const pontual = !reuniao && frequencia === 'nao';
-    const t = { categoria: $('#f-categoria').value };
-    $('#ficha-avisos').textContent = [pontual && caiEmFeriado(t, $('#f-data').value, 'A tarefa'), pontual && caiEmFeriado(t, $('#f-prazo-data').value, 'O prazo'), quandoToca(link)].filter(Boolean).join(' ');
+    $('#ficha-avisos').textContent = explicar(daFicha(), link);
   }
-  // "Toca hoje às 15:24, às 15:34 e às 15:39." Usa a mesma regra do alarme: só entra o que ainda vai tocar.
-  function quandoToca(link) {
+  function daFicha() { // a tarefa ou reunião como está na ficha, sem conferir nada
     const reuniao = ehReuniao();
-    const agora = Date.now();
+    const frequencia = $('#f-frequencia').value === 'nao' ? null : $('#f-frequencia').value;
+    const pontual = !reuniao && !frequencia;
     const data = $('#f-data').value;
-    const frequencia = $('#f-frequencia').value;
-    const pontual = !reuniao && frequencia === 'nao';
     const prazoHora = (pontual && $('#f-prazo-hora').value) || null;
-    const t = {
-      id: 'ficha', k: reuniao ? 'reuniao' : 'tarefa', tipo: pontual ? 'pontual' : 'recorrente', em: agora, data, hora: $('#f-hora').value || null, categoria: $('#f-categoria').value,
-      frequencia: frequencia === 'nao' ? null : frequencia, diasSemana: $$('#ficha [name=dia]:checked').map((c) => Number(c.value)), diaMes: Number($('#f-dia-mes').value) || 1,
+    return {
+      id: 'ficha', k: reuniao ? 'reuniao' : 'tarefa', tipo: pontual ? 'pontual' : 'recorrente', em: Date.now(), data, hora: $('#f-hora').value || null,
+      categoria: $('#f-categoria').value, importancia: $('#f-importancia').value, frequencia,
+      diasSemana: $$('#ficha [name=dia]:checked').map((c) => Number(c.value)), diaMes: Number($('#f-dia-mes').value) || 1,
       prazoData: (pontual && ($('#f-prazo-data').value || (prazoHora && data))) || null, prazoHora,
     };
-    if (!data) return '';
-    const ultima = [data, t.prazoData || data, hoje].sort().pop();
-    const avisos = R.avisosEntre({ tarefas: reuniao ? [] : [t], reunioes: reuniao ? [t] : [], feitas: new Set() }, agora, R.instante(ultima, '23:59') + 45 * 24 * 60 * R.MINUTO);
-    const doPrazo = avisos.filter((a) => a.tipo.startsWith('prazo'));
-    const dela = avisos.filter((a) => !doPrazo.includes(a));
-    const passou = pontual && !t.hora && dela.length && dela[0].dia > R.diaValido(t, data); // anotada para hoje depois das 8
-    const frase = (comeco, lista, fim) => (lista.length ? `${comeco} ${t.frequencia ? '' : `${relativa(lista[0].dia)} `}${juntar(lista.filter((a) => a.evento === lista[0].evento).map((a) => `às ${R.horaDe(a.instante)}`))}${fim}.` : '');
-    return [frase(passou ? 'Se não for concluída antes, toca' : 'Toca', dela, link ? ', com o botão Entrar' : ''), frase(dela.length ? 'No prazo, toca' : 'Toca', doPrazo, '')].filter(Boolean).join(' ');
   }
+  // O que muda por causa de feriado e, usando as mesmas regras do alarme, quando toca ou em que parada aparece.
+  function explicar(t, link) {
+    const pontual = t.tipo === 'pontual' && t.k !== 'reuniao';
+    return [pontual && caiEmFeriado(t, t.data, 'A tarefa'), pontual && caiEmFeriado(t, t.prazoData, 'O prazo'), ...quandoAvisa(t, link)].filter(Boolean).join(' ');
+  }
+  // "Toca hoje às 15:24, às 15:34 e às 15:39." ou "Aparece amanhã na parada das 8h." Só entra o que ainda vem;
+  // na que se repete, o texto é o de um dia inteiro.
+  function quandoAvisa(t, link) {
+    if (!t.data) return [];
+    const agora = t.frequencia ? R.instante(hoje, '00:00') - 1 : Date.now();
+    if (t.frequencia) t = Object.assign({}, t, { em: 0 }); // sem isto, o que tocaria hoje antes de salvar não entra
+    const reuniao = t.k === 'reuniao';
+    const ultima = [t.data, t.prazoData || t.data, hoje].sort().pop();
+    const avisos = R.avisosEntre({ tarefas: reuniao ? [] : [t], reunioes: reuniao ? [t] : [], feitas: new Set() }, agora, R.instante(ultima, '23:59') + 45 * 24 * 60 * R.MINUTO);
+    const doPrazo = avisos.filter((a) => a.tipo === 'prazo');
+    const dela = avisos.filter((a) => !doPrazo.includes(a));
+    const quando = (data) => (t.frequencia ? '' : `${relativa(data)} `);
+    const frase = (comeco, lista, fim) => (lista.length ? `${comeco} ${quando(lista[0].dia)}${juntar(lista.filter((a) => a.evento === lista[0].evento).map((a) => `às ${R.horaDe(a.instante)}`))}${fim}.` : '');
+    const onde = reuniao ? null : R.paradasDaTarefa(t, agora);
+    const antes = onde && (!avisos.length || R.instante(onde.dia, onde.horas[0]) < avisos[0].instante); // a parada vem antes do primeiro toque
+    const passou = antes && !t.frequencia && onde.dia > R.diaValido(t, t.data); // já não tem parada no dia dela
+    const tarde = antes && !avisos.length && !t.frequencia && onde.dia === hoje && t.hora && t.hora < onde.horas[0] && t.hora > R.horaDe(agora);
+    return [
+      antes ? `${passou ? 'Se não for concluída antes, aparece' : 'Aparece'} ${quando(onde.dia)}${onde.horas.length > 1 ? 'nas paradas' : 'na parada'} ${juntar(onde.horas.map(daParada))}.` : '',
+      tarde ? `Para tocar às ${t.hora}, escolha importância alta.` : '',
+      frase(antes ? 'Se não for concluída antes, toca' : 'Toca', dela, link ? ', com o botão Entrar' : ''), frase(dela.length ? 'No prazo, toca' : 'Toca', doPrazo, '')];
+  }
+  const daParada = (hora) => `das ${Number(hora.slice(0, 2))}h`;
   function caiEmFeriado(t, data, oque) { // "25/12 é feriado (Natal). A tarefa fica para sáb 26/12."
     const para = data && R.diaValido(t, data);
     return para === data ? '' : `${partes(data).curta} é feriado (${R.feriado(data)}). ${oque} fica para ${relativa(para)}.`;
@@ -500,14 +751,14 @@
     const feita = t.tipo === 'pontual' ? !!t.concluidaEm : !!data && Dados.listas().feitas.has(R.idFeita(t.id, data));
     return [
       t.tipo === 'pontual' || (data && data <= hoje) ? el('button', { type: 'button', onclick: fechar(() => marcar(t, data, !feita)) }, feita ? 'Desmarcar' : 'Concluir') : null,
-      t.tipo === 'pontual' && !feita ? el('button', { type: 'button', onclick: fechar(() => abrirCobrar(t)) }, 'Cobrei') : null,
+      t.tipo === 'pontual' && !feita ? el('button', { type: 'button', onclick: fechar(() => abrirCobrar(t)) }, 'Cobrar agora') : null,
     ];
   }
 
   function abrirFicha(t, data, comeco) {
     editando = t || null;
     const novo = !t;
-    const base = t || Object.assign({ importancia: 'media', categoria: lembrar('ultima-categoria') || 'sirtec' }, comeco);
+    const base = t || Object.assign({ importancia: 'media', categoria: ultimaCategoria(), data: diaDaTela() }, comeco);
     $('#ficha-nome').textContent = novo ? '' : base.k === 'reuniao' ? 'Reunião' : 'Tarefa';
     $('#ficha-nome').hidden = novo;
     $('#campo-tipo').hidden = !novo;
@@ -521,7 +772,7 @@
     $('#f-importancia').value = base.importancia || 'media';
     $('#f-categoria').value = base.categoria;
     $('#f-frequencia').value = base.frequencia || 'nao';
-    escolherDia(novo ? (tela === 'dia' && dia > hoje ? dia : hoje) : t.k === 'tarefa' && t.tipo === 'pontual' ? R.situacao(t, hoje).data : t.data);
+    escolherDia(!novo && t.k === 'tarefa' && t.tipo === 'pontual' ? R.situacao(t, hoje).data : base.data);
     $$('#ficha [name=dia]').forEach((c) => { c.checked = (base.diasSemana || [R.diaDaSemana($('#f-data').value)]).includes(Number(c.value)); });
     $('#f-dia-mes').value = base.diaMes || Number($('#f-data').value.slice(8));
     $('#f-hora').value = base.hora || '';
@@ -591,7 +842,7 @@
       const mudou = era !== 'recorrente' || ['frequencia', 'diasSemana', 'diaMes'].some((c) => JSON.stringify(rep[c]) !== JSON.stringify(editando[c] || null));
       // Mudou a repetição: o histórico recomeça hoje, para não acusar falta em dia que não era dela.
       d.data = mudou && data < hoje ? hoje : data;
-      ['prazoData', 'prazoHora', 'cobrada', 'cobrancas', 'devendoDesde', 'adiada', 'concluidaEm'].forEach((c) => { delete d[c]; });
+      ['prazoData', 'prazoHora', 'cobrada', 'cobrancas', 'contadas', 'prazosAMais', 'prazosEm', 'devendoDesde', 'adiada', 'mudouEm', 'concluidaEm', 'guardada'].forEach((c) => { delete d[c]; });
       return Object.assign(d, rep);
     }
     ['frequencia', 'diasSemana', 'diaMes'].forEach((c) => { delete d[c]; });
@@ -608,7 +859,7 @@
     else if (!editando.concluidaEm) {
       // Mudou o dia na mão: recomeça a contar dali, guardando os adiamentos que já teve.
       const antiga = R.situacao(editando, hoje);
-      if (data !== antiga.data) Object.assign(d, { data, adiada: antiga.adiada });
+      if (data !== antiga.data || editando.guardada) Object.assign(d, { data, adiada: antiga.adiada, mudouEm: hoje, guardada: null }); // a guardada volta para o dia escolhido
     }
     return Object.assign(d, { prazoData, prazoHora });
   }
@@ -646,8 +897,8 @@
       const pessoa = lerResponsavel(erro);
       if (!pessoa) return;
       d.responsavel = pessoa.id;
-      // Passou para outra pessoa: as cobranças e o atraso eram de quem estava antes.
-      if (d.tipo === 'pontual' && editando && editando.responsavel && editando.responsavel !== pessoa.id) Object.assign(d, { cobrancas: 0, devendoDesde: null });
+      // Passou para outra pessoa: os prazos a mais e o atraso eram de quem estava antes.
+      if (d.tipo === 'pontual' && editando && editando.responsavel && editando.responsavel !== pessoa.id) Object.assign(d, { cobrancas: 0, contadas: 0, prazosAMais: 0, prazosEm: null, devendoDesde: null });
       if (pessoa.nova) mudancas.push(pessoa.nova);
     }
     lembrar('ultima-categoria', d.categoria);
@@ -673,6 +924,8 @@
     const t = achar(id);
     const aviso = Dados.nativo && t && R.proximoAviso({ tarefas: t.k === 'tarefa' ? [t] : [], reunioes: t.k === 'reuniao' ? [t] : [], feitas: Dados.listas().feitas }, Date.now());
     if (aviso) return `${texto}. Toca ${comHora(R.dataDe(aviso.instante), R.horaDe(aviso.instante))}`;
+    const onde = Dados.nativo && t && t.k === 'tarefa' && R.paradasDaTarefa(t, Date.now());
+    if (onde) return `${texto}. Aparece ${relativa(onde.dia)} na parada ${daParada(onde.horas[0])}`;
     const data = t && !R.repete(t) && (t.k === 'reuniao' ? t.data : R.situacao(t, hoje).data);
     return data && data > hoje ? `${texto} para ${relativa(data)}` : texto;
   }
@@ -698,35 +951,221 @@
     ajustarFicha();
   }
 
-  // ---- cobrei ----
-  let cobrando = null;
-  function abrirCobrar(t) {
-    cobrando = t;
-    const agora = R.horaDe(Date.now());
-    const prazoValido = t.prazoData && (t.prazoData > hoje || (t.prazoData === hoje && (!t.prazoHora || t.prazoHora > agora)));
-    $('#cobrar-tarefa').textContent = nomeDe(t) ? `${t.titulo}, com ${nomeDe(t)}` : t.titulo;
-    $('#c-data').value = prazoValido ? t.prazoData : hoje;
-    $('#c-data').min = hoje;
-    $('#c-hora').value = prazoValido ? t.prazoHora || '' : '';
-    $('#cobrar-erro').textContent = '';
-    $('#cobrar-aviso').textContent = caiEmFeriado(t, $('#c-data').value, 'A cobrança');
+  // ---- cobrar agora: quem cobra é a pessoa; aqui ela só diz se foi concluído ou qual é o novo prazo ----
+  let cobrando = null; // { t, naParada }
+  const itemDe = (t) => { const s = R.situacao(t, hoje); return { t, dia: s.data, hora: t.hora, feita: s.concluida, adiada: s.adiada }; };
+  function abrirCobrar(t, naParada) {
+    cobrando = { t, naParada };
+    const item = itemDe(t);
+    $('#cobrar-tarefa').textContent = t.titulo;
+    trocar($('#cobrar-detalhe'), prazoDe(item), linhaDeTexto(nomeDe(t), notasDe(item)));
+    pedirPrazo(false);
     $('#cobrar').showModal();
-    $(prazoValido ? '#form-cobrar .principal' : '#c-hora').focus();
+    $('#cobrar-titulo').focus();
+  }
+  function pedirPrazo(sim) { // primeiro as duas respostas; o dia e o horário só depois de tocar em Novo prazo
+    $('#cobrar-respostas').hidden = sim;
+    $('#cobrar-prazo').hidden = !sim;
+    $('#cobrar-erro').textContent = '';
+    $('#cobrar-aviso').textContent = '';
+    if (!sim) return;
+    $('#c-data').min = hoje;
+    $('#c-data').value = R.proximoValido(cobrando.t, R.somarDias(hoje, 1));
+    $('#c-hora').value = '';
+    $('#c-data').focus();
+  }
+  function concluirCobranca() {
+    const t = achar(cobrando.t.id) || cobrando.t;
+    $('#cobrar').close();
+    marcar(t, null, true);
+    if (!cobrando.naParada) recado('Concluída');
   }
   function salvarCobrar(ev) {
     ev.preventDefault();
-    const t = achar(cobrando.id) || cobrando;
+    if ($('#cobrar-prazo').hidden) return;
+    const t = achar(cobrando.t.id) || cobrando.t;
     const agora = R.horaDe(Date.now());
     const data = $('#c-data').value && R.diaValido(t, $('#c-data').value);
-    const hora = $('#c-hora').value;
+    const hora = $('#c-hora').value || null;
     const erro = (texto, campo) => { $('#cobrar-erro').textContent = texto; $(campo).focus(); };
-    if (!data) return erro('Escolha o dia para cobrar de novo.', '#c-data');
+    if (!data) return erro('Escolha o dia do novo prazo.', '#c-data');
     if (data < hoje) return erro('Esse dia já passou.', '#c-data');
-    if (data === hoje && !hora) return erro('Para cobrar hoje de novo, escolha o horário.', '#c-hora');
-    if (data === hoje && hora <= agora) return erro('Esse horário já passou.', '#c-hora');
+    if (data === hoje && hora && hora <= agora) return erro('Esse horário já passou.', '#c-hora');
     $('#cobrar').close();
-    Dados.gravar([{ id: t.id, dados: dadosDe(R.cobrar(t, hoje, agora, data, hora)) }]);
-    recado(`Cobrar de novo ${comHora(data, hora)}`);
+    recado(`Novo prazo: ${comHora(data, hora)}`);
+    Dados.gravar([{ id: t.id, dados: dadosDe(R.novoPrazo(t, hoje, agora, data, hora)) }, ...(cobrando.naParada && parada ? [vistaNaParada([t.id])] : [])]);
+  }
+
+  // ---- paradas das 8h, 13h e 17h: uma tarefa por vez ----
+  let parada = null; // { dia, hora, ids }: as tarefas que estavam pendentes quando ela tocou
+  let paradaEspera = false; // tocou no meio de uma anotação: a janela abre quando a pessoa terminar
+  let mudandoDia = null; // o id da tarefa que está escolhendo outro dia
+  let paradaNaTela = '';
+  const COR_DA_TELA = { alta: '#fef2f2', media: '#fffbeb', baixa: '#f0fdf4' }; // as mesmas de estilo.css
+  function abrirParada(p) {
+    parada = p;
+    mudandoDia = null;
+    paradaNaTela = '';
+    paradaEspera = !!$('dialog[open]:not(#parada)') || !!$('#anotar-texto').value;
+    if (!paradaEspera) desenharParada();
+  }
+  // Com "Ainda não" ou ao fechar, a tarefa sai desta parada nos dois aparelhos e volta na próxima.
+  function vistaNaParada(ids) {
+    const ja = Dados.listas().parada;
+    const { dia: data, hora } = parada;
+    const vistas = ja && ja.dia === data && ja.hora === hora ? ja.vistas : [];
+    return { id: 'parada', dados: { k: 'parada', dia: data, hora, vistas: [...new Set([...vistas, ...ids])] } };
+  }
+  function fecharParada() {
+    if (!parada) return;
+    const falta = R.faltaNaParada(Dados.listas(), parada, hoje);
+    const vistas = falta.length ? [vistaNaParada(falta.map((i) => i.t.id))] : [];
+    acabouParada();
+    if (vistas.length) Dados.gravar(vistas);
+  }
+  function acabouParada() {
+    parada = null;
+    if ($('#parada').open) $('#parada').close();
+    if (Dados.resposta) Dados.fecharResposta();
+  }
+  function desenharParada() {
+    if (!parada || paradaEspera) return;
+    const falta = R.faltaNaParada(Dados.listas(), parada, hoje);
+    if (!falta.length) { // respondeu tudo. Se a última ainda pode ser desfeita, a janela espera
+      if ($('#parada').open && podeDesfazer()) desenharFim(); else acabouParada();
+      return;
+    }
+    const item = falta[0];
+    const { t } = item;
+    const mudando = mudandoDia === t.id;
+    const chave = JSON.stringify([parada, falta.map((i) => i.t.id), t, mudando]);
+    if (chave === paradaNaTela) return; // não refaz: a pessoa pode estar escolhendo o dia
+    paradaNaTela = chave;
+    const responder = (acao) => () => { mudandoDia = null; acao(); };
+    const cobranca = R.ehCobranca(t);
+    const mudar = (data) => { recado(`Mudou para ${relativa(R.diaValido(t, data))}`); Dados.gravar([{ id: t.id, dados: dadosDe(R.mudarDia(t, hoje, data)) }]); };
+    $('#parada .janela').className = `janela ${t.importancia}`;
+    $('#parada-nome').textContent = `Parada ${daParada(parada.hora)}`;
+    $('#parada-conta').textContent = `${parada.ids.length - falta.length + 1} de ${parada.ids.length}`;
+    trocar($('#parada-corpo'), el('p', { class: `importancia ${t.importancia}` }, `Importância ${IMPORTANCIA[t.importancia]}`), el('p', { class: 'oque' }, t.titulo),
+      item.hora ? el('p', { class: 'quando' }, item.hora) : null, prazoDe(item), linhaDeTexto(nomeDe(t), notasDe(item)),
+      t.tipo === 'recorrente' ? el('p', { class: 'ajuda' }, `Repete ${repeticao(t)}. A resposta vale só para hoje.`) : null);
+    trocar($('#parada-botoes'), mudando ? escolherOutroDia(t, (data) => responder(() => mudar(data))()) : [
+      cobranca ? el('button', { type: 'button', class: 'principal', onclick: () => abrirCobrar(t, true) }, 'Cobrar agora')
+        : el('button', { type: 'button', class: 'principal', onclick: responder(() => marcar(t, hoje, true)) }, 'Fiz'),
+      el('div', { class: 'acoes' },
+        t.tipo === 'recorrente' ? null : el('button', { type: 'button', onclick: () => { mudandoDia = t.id; desenharParada(); } }, 'Mudar o dia'),
+        el('button', { type: 'button', onclick: responder(() => eliminar(t, hoje)) }, 'Não vou fazer')),
+      el('button', { type: 'button', class: 'simples', onclick: responder(() => Dados.gravar([vistaNaParada([t.id])])) }, 'Ainda não'),
+    ]);
+    if (!$('#parada').open) $('#parada').showModal();
+    $('#parada-nome').focus();
+    pintarTela();
+  }
+  function pintarTela() { // por cima do bloqueio, a cor da importância toma a tela toda
+    if (Dados.resposta) Dados.pintar(COR_DA_TELA[$('#parada .janela').className.split(' ')[1]] || '#ffffff');
+  }
+  function escolherOutroDia(t, mudar) { // já vem com o próximo dia que conta
+    const aviso = el('p', { class: 'ajuda', role: 'status' });
+    const botao = el('button', { type: 'button', class: 'principal', onclick: () => mudar(campo.value) });
+    const campo = el('input', { type: 'date', min: R.somarDias(hoje, 1) });
+    const conferir = () => {
+      const vale = campo.value > hoje;
+      botao.disabled = !vale;
+      botao.textContent = vale ? `Mudar para ${relativa(R.diaValido(t, campo.value))}` : 'Escolha um dia depois de hoje';
+      aviso.textContent = vale ? caiEmFeriado(t, campo.value, 'A tarefa') : '';
+    };
+    campo.value = R.proximoValido(t, R.somarDias(hoje, 1));
+    campo.addEventListener('input', conferir);
+    conferir();
+    return [el('label', { class: 'horario' }, el('span', null, 'Mudar para o dia'), campo), aviso, botao,
+      el('button', { type: 'button', class: 'simples', onclick: () => { mudandoDia = null; desenharParada(); } }, 'Voltar')];
+  }
+  function desenharFim() {
+    if (paradaNaTela === 'fim') return;
+    paradaNaTela = 'fim';
+    $('#parada .janela').className = 'janela';
+    pintarTela();
+    $('#parada-conta').textContent = '';
+    trocar($('#parada-corpo'), el('p', { class: 'oque' }, 'Tudo respondido'));
+    trocar($('#parada-botoes'), el('button', { type: 'button', class: 'principal', onclick: acabouParada }, 'Fechar'));
+  }
+
+  // ---- volta sem acúmulo: escolher até 3 do que ficou dos dias anteriores ----
+  let escolhidas = new Set();
+  let voltaFechada = false; // fechou sem escolher: o chamado continua no alto da lista do Dia
+  const diasSemUso = (uso) => { let n = 0; for (let d = R.somarDias(uso, 1); d < hoje; d = R.somarDias(d, 1)) if (R.diaUtil(d)) n++; return n; };
+  function chamadoDaVolta() {
+    if (!R.emVolta(Dados.listas(), hoje)) return null;
+    const n = R.atrasadas(Dados.listas(), hoje).length;
+    return el('section', { class: 'chamado' }, el('span', null, `${quantos(n, 'tarefa ficou', 'tarefas ficaram')} dos dias anteriores.`), el('button', { 'data-foco': 'volta', onclick: abrirVolta }, 'Escolher'));
+  }
+  function abrirVolta() { escolhidas = new Set(); voltaFechada = false; desenharVolta(); }
+  const itemGuardado = (t) => { // na volta e nas guardadas
+    const item = itemDe(Object.assign({}, t, { guardada: null }));
+    return [titulo(t), linhaDeTexto(`era para ${relativa(R.diaValido(t, t.data))}`, nomeDe(t), notasDe(item)), prazoDe(item)];
+  };
+  const acoesDoGuardado = (t) => [
+    el('button', { type: 'button', 'aria-label': `Revisar ${t.titulo}`, onclick: () => abrirFicha(t, hoje) }, 'Revisar'),
+    el('button', { type: 'button', 'aria-label': `Eliminar ${t.titulo}`, onclick: () => eliminar(t) }, 'Eliminar')];
+  function desenharVolta() {
+    const listas = Dados.listas();
+    const lista = R.emVolta(listas, hoje) ? R.atrasadas(listas, hoje) : [];
+    if (!lista.length) {
+      if ($('#volta').open && !podeDesfazer()) $('#volta').close();
+      if (!$('#volta').open) return;
+    }
+    escolhidas = new Set(lista.map((t) => t.id).filter((id) => escolhidas.has(id)));
+    const cheia = escolhidas.size >= R.ESCOLHAS;
+    $('#volta-texto').textContent = lista.length ? `${quantos(diasSemUso(listas.uso), 'dia útil', 'dias úteis')} sem usar o app. ${lista.length > 1 ? `Destas ${lista.length} tarefas, escolha` : 'Escolha'} até ${R.ESCOLHAS} para hoje. O que você não escolher fica guardado e não toca.` : 'Nada mais ficou dos dias anteriores.';
+    const altura = $('#volta .miolo').scrollTop;
+    trocar($('#volta-lista'), lista.map((t) => {
+      const sim = escolhidas.has(t.id);
+      return el('li', { class: sim ? 'escolhida' : '' },
+        el('label', null, el('input', { type: 'checkbox', checked: sim, disabled: !sim && cheia, onchange: () => { if (sim) escolhidas.delete(t.id); else escolhidas.add(t.id); desenharVolta(); } }),
+          el('span', { class: `caixa-escolha ${t.importancia}` }, icone('visto')), el('span', { class: 'corpo' }, itemGuardado(t))),
+        el('div', { class: 'acoes' }, acoesDoGuardado(t)));
+    }));
+    $('#volta .miolo').scrollTop = altura;
+    $('#volta-salvar').textContent = !lista.length ? 'Fechar' : escolhidas.size ? `Ficar com ${escolhidas.size} para hoje` : lista.length > 1 ? 'Guardar todas' : 'Guardar';
+    if (!$('#volta').open) { $('#volta').showModal(); $('#volta-nome').focus(); }
+  }
+  function terminarVolta() {
+    const listas = Dados.listas();
+    const lista = R.emVolta(listas, hoje) ? R.atrasadas(listas, hoje) : [];
+    const n = escolhidas.size;
+    const sobra = lista.length - n;
+    $('#volta').close();
+    if (!lista.length) return;
+    recado([n ? `${n} para hoje` : '', sobra ? quantos(sobra, 'guardada', 'guardadas') : ''].filter(Boolean).join(', '));
+    Dados.gravar([...lista.map((t) => ({ id: t.id, dados: escolhidas.has(t.id) ? dadosDe(R.mudarDia(t, hoje, hoje)) : Object.assign(dadosDe(t), { guardada: Date.now() }) })),
+      { id: 'uso', dados: { k: 'uso', dia: hoje } }]);
+  }
+
+  // ---- guardadas: o que ficou de fora na volta ----
+  function abrirGuardadas() { desenharGuardadas(true); }
+  function desenharGuardadas(abrir) {
+    if (!abrir && !$('#guardadas').open) return;
+    const lista = Dados.listas().tarefas.filter((t) => t.guardada && !t.concluidaEm).sort((a, b) => b.guardada - a.guardada || (a.criadaEm || 0) - (b.criadaEm || 0));
+    const trazer = (t) => { recado('Está na lista de hoje'); Dados.gravar([{ id: t.id, dados: dadosDe(R.mudarDia(t, hoje, hoje)) }]); };
+    trocar($('#guardadas-lista'), lista.map((t) => el('li', null, el('div', { class: 'corpo' }, itemGuardado(t)),
+      el('div', { class: 'acoes' }, el('button', { type: 'button', 'aria-label': `Trazer para hoje: ${t.titulo}`, onclick: () => trazer(t) }, 'Trazer para hoje'), acoesDoGuardado(t)))));
+    $('#guardadas-texto').textContent = lista.length ? 'Não tocam e não aparecem nas paradas nem na lista do Dia.' : 'Nenhuma tarefa guardada.';
+    if (!$('#guardadas').open) { $('#guardadas').showModal(); $('#guardadas-nome').focus(); }
+  }
+
+  // As janelas abertas também mudam quando chega algo do outro aparelho.
+  function desenharJanelas() {
+    if (paradaEspera && parada && !$('dialog[open]') && !$('#anotar-texto').value) paradaEspera = false;
+    desenharParada();
+    const cobrada = cobrando && achar(cobrando.t.id);
+    if ($('#cobrar').open && (!cobrada || cobrada.concluidaEm)) $('#cobrar').close(); // resolvida no outro aparelho
+    if (Dados.resposta) return;
+    const volta = R.emVolta(Dados.listas(), hoje);
+    if (!volta) voltaFechada = false; // vale para a próxima vez
+    if ($('#volta').open || (volta && !voltaFechada && !$('dialog[open]'))) desenharVolta();
+    desenharGuardadas();
+    desenharAnotada();
   }
 
   // ---- cadastro de responsáveis ----
@@ -765,7 +1204,7 @@
   }
   function excluirPessoa() {
     $('#pessoa').close();
-    const dele = Dados.listas().tarefas.filter((t) => t.responsavel === pessoaEditada.id);
+    const dele = Dados.listas().tarefas.filter((t) => t.responsavel === pessoaEditada.id && !t.concluidaEm); // o que a pessoa concluiu continua dela no Desempenho
     Dados.gravar([{ id: pessoaEditada.id, dados: Object.assign(dadosDe(pessoaEditada), { excluida: true }) },
       ...dele.map((t) => ({ id: t.id, dados: Object.assign(dadosDe(t), { responsavel: null }) }))]);
     recado(`${pessoaEditada.nome} excluído`);
@@ -793,7 +1232,10 @@
             escolhido ? el('button', { 'aria-label': 'Voltar ao som padrão', onclick: () => { Dados.toquePadrao(qual); desenharAjustes(); } }, 'Padrão') : null), depois);
       };
       secoes.push(toque('reuniao', 'Toque da reunião', 'Sino do app'),
-        toque('importante', 'Toque da tarefa importante', 'Som de alarme do celular', el('p', { class: 'ajuda' }, 'As outras tarefas fazem uma vez o som de notificação do celular.')),
+        toque('importante', 'Toque da tarefa importante', 'Som de alarme do celular', el('p', { class: 'ajuda' }, 'Toca a de importância alta com horário. As outras esperam as paradas das 8h, 13h e 17h, que fazem uma vez o som de notificação do celular.')),
+        el('section', null, el('h3', null, 'Atalho para anotar'),
+          el('p', { class: 'ajuda' }, Dados.temAtalho ? 'O atalho Anotar está na tela inicial do celular.' : 'Põe na tela inicial do celular o atalho Anotar, que abre direto no campo de escrever.'),
+          Dados.temAtalho ? null : el('button', { onclick: () => Dados.criarAtalho() }, 'Pôr na tela inicial')),
         el('section', null, el('h3', null, 'Resumo da manhã'),
           el('p', { class: 'ajuda' }, 'Uma notificação com as reuniões e tarefas do dia. Deixe vazio para não receber.'),
           el('label', { class: 'campo' }, 'Horário', campo)));
@@ -802,11 +1244,11 @@
       secoes.push(el('section', null, el('h3', null, 'Avisos neste navegador'),
         el('p', { class: 'ajuda' }, barrado
           ? 'O navegador está bloqueando as notificações desta página. Libere no cadeado ao lado do endereço.'
-          : 'Avisa 15 e 5 minutos antes e na hora, enquanto esta página estiver aberta. Com ela fechada, quem avisa é o celular.'),
+          : 'Reunião e tarefa importante com horário avisam 15 e 5 minutos antes e na hora. As outras esperam as paradas das 8h, 13h e 17h. Vale com esta página aberta; com ela fechada, quem avisa é o celular.'),
         barrado ? null : el('div', { class: 'alternar', role: 'group', 'aria-label': 'Avisos' }, [['sim', 'Com som'], ['mudo', 'Sem som'], ['nao', 'Desligados']]
           .map(([valor, texto]) => el('button', { 'aria-pressed': String(valor === avisosLigados()), onclick: () => ligarAvisos(valor) }, texto)))),
       el('section', null, el('h3', null, 'Toques'),
-        el('p', { class: 'ajuda' }, 'Reunião e tarefa importante tocam por 20 segundos, cada uma com o seu som. As outras fazem um som curto.'),
+        el('p', { class: 'ajuda' }, 'Reunião e tarefa importante tocam por 20 segundos, cada uma com o seu som. A parada faz um som curto.'),
         el('div', { class: 'acoes' }, el('button', { onclick: () => tocar('reuniao') }, 'Ouvir reunião'), el('button', { onclick: () => tocar('importante') }, 'Ouvir importante'))));
     }
     secoes.push(
@@ -926,28 +1368,56 @@
       else { delete sonecas[id]; if (pendente(id, s.aviso.dia)) por[id] = s.aviso; }
     }
     const avisos = Object.values(por);
-    const registro = avisos.length && await navigator.serviceWorker.getRegistration();
-    if (!registro) return;
-    const toques = avisos.map((a) => R.toqueDe(achar(a.id)));
+    const chegou = R.paradasEntre(Dados.listas(), de, agora).pop();
+    if (!avisos.length && !chegou) return;
+    const toques = avisos.map((a) => R.toqueDe(achar(a.id))).concat(chegou ? 'rapido' : []);
     const tocou = como === 'sim' && await tocar(['reuniao', 'importante', 'rapido'].find((x) => toques.includes(x)));
+    const naPagina = document.hasFocus(); // com a página em uso, a janela da parada já basta
+    if (chegou) { if (chegou.tipo === 'volta') abrirVolta(); else abrirParada(chegou); }
+    const registro = await navigator.serviceWorker.getRegistration();
+    if (!registro) return;
+    const mostrar = (titulo, texto, tag, dados, acoes) => registro.showNotification(titulo, {
+      body: texto, tag, renotify: true, requireInteraction: true, silent: tocou || como === 'mudo',
+      icon: 'icones/icone-192.png', badge: 'icones/aviso-96.png', data: Object.assign({ avisado: agora }, dados), actions: acoes.map(([action, title]) => ({ action, title })),
+    });
+    if (chegou && !naPagina) {
+      const nomes = chegou.ids.map((id) => achar(id).titulo);
+      if (chegou.tipo === 'volta') mostrar('Escolha o que fica para hoje', `${quantos(nomes.length, 'tarefa ficou', 'tarefas ficaram')} dos dias anteriores.`, 'parada', Object.assign({ abre: 'escolher' }, chegou), [['escolher', 'Escolher']]);
+      else mostrar(`Parada ${daParada(chegou.hora)}`, `${quantos(nomes.length, 'tarefa', 'tarefas')}: ${juntar(nomes)}`, 'parada', Object.assign({ abre: 'responder' }, chegou), [['responder', 'Responder']]);
+    }
     for (const a of avisos) {
       const t = achar(a.id);
       const link = R.lerLink(t.link);
-      registro.showNotification(`${t.k === 'reuniao' ? '🟣' : SINAL[t.importancia]} ${t.titulo}`, {
-        body: R.textoAviso(a, agora) + (nomeDe(t) ? `. Responsável: ${nomeDe(t)}` : ''), tag: a.id, renotify: true, requireInteraction: R.toqueDe(t) !== 'rapido', silent: tocou || como === 'mudo',
-        icon: 'icones/icone-192.png', badge: 'icones/aviso-96.png', data: Object.assign({ link }, a),
-        actions: [link ? { action: 'entrar', title: 'Entrar' } : { action: 'concluir', title: 'Concluir' }, { action: 'adiar', title: 'Adiar 10 min' }],
-      });
+      mostrar(`${t.k === 'reuniao' ? '🟣' : SINAL[t.importancia]} ${t.titulo}`, R.textoAviso(a, agora) + (nomeDe(t) ? `. Responsável: ${nomeDe(t)}` : ''), a.id, Object.assign({ link }, a),
+        [link ? ['entrar', 'Entrar'] : R.ehCobranca(t) ? ['cobrar', 'Cobrar agora'] : ['concluir', 'Concluir'], ['adiar', 'Adiar 10 min']]);
     }
   }
   function pendente(id, data) {
     const t = achar(id);
     return !!t && (t.tipo === 'pontual' ? !t.concluidaEm : !Dados.listas().feitas.has(R.idFeita(id, data)));
   }
+  const NA_PAGINA = ['responder', 'escolher', 'cobrar']; // estas respostas abrem uma janela aqui
   function acaoDaNotificacao(acao, aviso) {
+    if (aviso.ids) { // parada ou volta
+      if (acao === 'responder') abrirParada(aviso);
+      if (acao === 'escolher') abrirVolta();
+      if (acao === 'fechar' && aviso.tipo === 'parada') { if (!parada) parada = aviso; fecharParada(); }
+      return;
+    }
     if (!pendente(aviso.id, aviso.dia)) return;
-    if (acao === 'concluir' || acao === 'entrar') marcar(achar(aviso.id), aviso.dia, true);
+    const t = achar(aviso.id);
+    if (acao === 'concluir' || acao === 'entrar') marcar(t, aviso.dia, true);
+    if (acao === 'cobrar') { $$('dialog[open]').forEach((d) => d.close()); abrirCobrar(t); }
     if (acao === 'adiar') sonecas[aviso.id] = { quando: Date.now() + 10 * R.MINUTO, aviso };
+  }
+  // O que foi respondido no celular sai também das notificações daqui.
+  async function limparNotificacoes() {
+    if (Dados.nativo || !Dados.dentro || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const registro = await navigator.serviceWorker.getRegistration();
+    const listas = Dados.listas();
+    const resolvido = ({ ids, tipo, id, dia: data, hora, avisado }) => (ids ? (tipo === 'volta' ? !R.emVolta(listas, hoje) : !R.faltaNaParada(listas, { dia: data, hora, ids }, hoje).length)
+      : !pendente(id, data) || achar(id).em > avisado);
+    for (const n of registro ? await registro.getNotifications() : []) if (n.data && resolvido(n.data)) n.close();
   }
 
   // ---- ligar tudo ----
@@ -958,6 +1428,7 @@
   }));
   $('#anotar').addEventListener('submit', anotar);
   $$('[data-fecha]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+  $$('dialog').forEach((d) => d.addEventListener('close', () => { if (d.contains($('#recado'))) document.body.append($('#recado')); }));
   $('[data-ajustes]').addEventListener('click', abrirAjustes);
   grande.addEventListener('change', desenhar);
 
@@ -993,7 +1464,14 @@
   $('#ficha-excluir-sim').addEventListener('click', excluir);
   $('#ficha-excluir-nao').addEventListener('click', () => { $('#ficha-confirmar').hidden = true; $('#ficha-excluir').hidden = false; $('#ficha-excluir').focus(); });
   $('#form-cobrar').addEventListener('submit', salvarCobrar);
-  $('#c-data').addEventListener('input', (ev) => { $('#cobrar-aviso').textContent = caiEmFeriado(cobrando, ev.target.value, 'A cobrança'); });
+  $('#cobrar-concluido').addEventListener('click', concluirCobranca);
+  $('#cobrar-novo').addEventListener('click', () => pedirPrazo(true));
+  $('#cobrar-voltar').addEventListener('click', () => pedirPrazo(false));
+  $('#c-data').addEventListener('input', (ev) => { $('#cobrar-aviso').textContent = caiEmFeriado(cobrando.t, ev.target.value, 'O prazo'); });
+  $('#cobrar').addEventListener('close', () => { if (Dados.resposta && !parada) Dados.fecharResposta(); });
+  $('#parada').addEventListener('close', fecharParada);
+  $('#volta').addEventListener('close', () => { voltaFechada = true; desenhar(); });
+  $('#volta-salvar').addEventListener('click', terminarVolta);
   $('#form-pessoa').addEventListener('submit', salvarPessoa);
   $('#pessoa-excluir').addEventListener('click', confirmarPessoa);
   $('#pessoa-excluir-sim').addEventListener('click', excluirPessoa);
@@ -1016,20 +1494,37 @@
 
   // Botão voltar do Android: fecha o que está aberto ou volta para o dia de hoje; senão, sai do app.
   window.voltar = () => {
-    const aberta = $('dialog[open]');
+    const aberta = $$('dialog[open]').pop(); // a de cima
     if (aberta) { aberta.close(); return true; }
+    if (anotada) { fecharAnotada(); return true; }
     if (Dados.dentro && (tela !== 'dia' || dia !== hoje)) { tela = 'dia'; irParaHoje(); return true; }
     return false;
   };
 
-  Dados.aoMudar(desenhar);
+  // Tocar ou digitar é usar o app; a página aberta sem ninguém mexer, não. Espera um pouco para não atrapalhar o toque.
+  let mexeu;
+  ['pointerdown', 'keydown'].forEach((x) => window.addEventListener(x, () => { clearTimeout(mexeu); mexeu = setTimeout(() => { if (Dados.dentro) Dados.usou(); }, 1500); }, true));
+
+  // O atalho Anotar do celular e o aviso das 8h de quem ficou dias sem usar.
+  window.anotarAgora = () => { $$('dialog[open]').forEach((d) => d.close()); tela = 'dia'; irParaHoje(); $('#anotar-texto').focus(); };
+  window.escolherAgora = () => { if (Dados.dentro) abrirVolta(); };
+
+  if (Dados.resposta) document.documentElement.classList.add('resposta', Dados.resposta.cobrar ? 'so-cobrar' : 'so-parada');
+  Dados.aoMudar(() => { desenhar(); limparNotificacoes(); });
   Dados.iniciar();
   desenhar();
+  if (Dados.resposta) {
+    const t = Dados.resposta.cobrar && achar(Dados.resposta.cobrar);
+    if (Dados.resposta.parada) abrirParada(Dados.resposta.parada);
+    else if (t && !t.concluidaEm) abrirCobrar(t);
+    else Dados.fecharResposta();
+  }
 
   // O relógio da tela: apaga a reunião que acabou, vira o dia e, no navegador, solta os avisos.
   let minuto = R.horaDe(Date.now());
   const passarTempo = () => {
     avisarNoNavegador();
+    if (paradaEspera && Dados.dentro) desenharJanelas();
     const m = R.horaDe(Date.now());
     if (m !== minuto) { minuto = m; if (Dados.dentro) desenhar(); }
   };
@@ -1044,9 +1539,9 @@
       jaTinha = true;
     });
     navigator.serviceWorker.register('sw.js').then((r) => setInterval(() => r.update().catch(() => {}), 3600000));
-    navigator.serviceWorker.addEventListener('message', (ev) => { calar(); if (avisaAqui) acaoDaNotificacao(ev.data.acao, ev.data.aviso); });
+    navigator.serviceWorker.addEventListener('message', (ev) => { calar(); if (avisaAqui || NA_PAGINA.includes(ev.data.acao)) acaoDaNotificacao(ev.data.acao, ev.data.aviso); });
     ['pointerdown', 'keydown', 'focus'].forEach((x) => window.addEventListener(x, calar)); // mexeu na página: já viu
-    const m = location.hash.match(/^#acao=(concluir|adiar)&aviso=(.+)$/); // notificação clicada com a página fechada
+    const m = location.hash.match(/^#acao=(concluir|adiar|responder|escolher|cobrar)&aviso=(.+)$/); // notificação clicada com a página fechada
     if (m) {
       history.replaceState(null, '', location.pathname);
       try { acaoDaNotificacao(m[1], JSON.parse(decodeURIComponent(m[2]))); } catch (e) { /* endereço estragado: ignora */ }

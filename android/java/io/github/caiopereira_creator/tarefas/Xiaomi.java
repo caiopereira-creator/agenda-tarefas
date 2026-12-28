@@ -12,6 +12,7 @@ import android.os.Process;
  */
 final class Xiaomi {
     private static final int INICIO_AUTOMATICO = 10008;
+    private static final int ATALHOS = 10017;
     private static final int NO_BLOQUEIO = 10020;
     private static final int EM_SEGUNDO_PLANO = 10021;
 
@@ -28,6 +29,11 @@ final class Xiaomi {
 
     static boolean inicioAutomatico(Context c) {
         return !eh() || liberado(c, INICIO_AUTOMATICO);
+    }
+
+    /** "Atalhos da tela inicial": sem ela, o pedido do atalho Anotar não faz nada. */
+    static boolean poeAtalho(Context c) {
+        return !eh() || liberado(c, ATALHOS);
     }
 
     private static boolean liberado(Context c, int qual) {

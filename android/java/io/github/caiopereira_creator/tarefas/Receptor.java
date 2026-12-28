@@ -12,6 +12,7 @@ public final class Receptor extends BroadcastReceiver {
     static final String ADIAR = "io.github.caiopereira_creator.tarefas.ADIAR";
     static final String DISPENSAR = "io.github.caiopereira_creator.tarefas.DISPENSAR";
     static final String PARAR = "io.github.caiopereira_creator.tarefas.PARAR";
+    static final String FECHAR_PARADA = "io.github.caiopereira_creator.tarefas.FECHAR_PARADA";
 
     @Override
     public void onReceive(Context c, Intent i) {
@@ -32,6 +33,9 @@ public final class Receptor extends BroadcastReceiver {
             case PARAR:
                 Acoes.calarTudo(c);
                 break;
+            case FECHAR_PARADA:
+                Acoes.fecharParada(c);
+                break;
             case Intent.ACTION_BOOT_COMPLETED:
             case Intent.ACTION_MY_PACKAGE_REPLACED:
                 SincroniaJob.garantir(c);
@@ -39,7 +43,7 @@ public final class Receptor extends BroadcastReceiver {
                 break;
             default: // TIQUE, celular ligado e ainda bloqueado, relógio ou fuso mudado
                 Agendador.processar(c);
-                PrincipalActivity.avisarTela();
+                Telas.avisar();
         }
     }
 }

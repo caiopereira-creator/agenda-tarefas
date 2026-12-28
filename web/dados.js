@@ -87,10 +87,11 @@ const Dados = (() => {
   }
 
   // Com o app fechado, o celular só procura novidades a cada 15 minutos: isto chama ele para buscar já.
-  // Urgente acorda o celular parado: fica para o que toca, ou tocaria, na próxima meia hora.
+  // Urgente acorda o celular parado: fica para o que toca, ou tocaria, na próxima meia hora, e para o que muda perto de uma parada.
   function chamarCelular(token, enviados) {
     const agora = Date.now();
-    const urgente = enviados.some(({ dados }) => {
+    const naParada = Regras.PARADAS.some((p) => Math.abs(agora - Regras.instante(Regras.dataDe(agora), p)) <= 30 * Regras.MINUTO);
+    const urgente = naParada || enviados.some(({ dados }) => {
       const base = dados.k === 'feita' ? (estado.registros[dados.tarefa] || {}).dados : dados;
       if (!base || (base.k !== 'tarefa' && base.k !== 'reuniao')) return false;
       const lista = [Object.assign({}, base, { id: 'x', em: 0, concluidaEm: null })];
@@ -150,18 +151,75 @@ const Dados = (() => {
   // ---- o que a tela usa ----
   function listas() {
     if (pronto) return pronto;
-    pronto = { tarefas: [], reunioes: [], pessoas: [], feitas: new Set() };
+    pronto = { tarefas: [], reunioes: [], pessoas: [], feitas: new Set(), puladas: new Set(), uso: null, parada: guardado('parada') };
     const lista = { tarefa: pronto.tarefas, reuniao: pronto.reunioes, pessoa: pronto.pessoas };
+    let ultima = 0;
     for (const [id, r] of Object.entries(estado.registros)) {
-      if (r.dados.k === 'feita') { if (r.dados.feita) pronto.feitas.add(id); }
-      else if (lista[r.dados.k] && !r.dados.excluida) lista[r.dados.k].push(Object.assign({}, r.dados, { id, em: r.em }));
+      if (r.dados.k !== 'uso' && r.dados.k !== 'parada') ultima = Math.max(ultima, r.em);
+      if (r.dados.k === 'feita') {
+        if (r.dados.feita) pronto.feitas.add(id);
+        if (r.dados.feita && r.dados.pulada) pronto.puladas.add(id);
+      } else if (lista[r.dados.k] && !r.dados.excluida) lista[r.dados.k].push(Object.assign({}, r.dados, { id, em: r.em }));
     }
+    // Mudar qualquer coisa também é usar o app: as versões do APK até a 5 não gravam o uso.
+    const uso = guardado('uso');
+    const mudou = ultima ? Regras.dataDe(ultima) : null;
+    pronto.uso = uso && (uso.volta || !mudou || uso.dia > mudou) ? uso.dia : mudou;
     pronto.pessoas.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     return pronto;
+  }
+  const guardado = (id) => (estado.registros[id] ? estado.registros[id].dados : null);
+
+  // ---- tela Desempenho, só no webapp ----
+  // O aparelho guarda 45 dias do que foi concluído ou excluído; o resto vem do banco, e fica só na memória.
+  let historico = null; // { registros, quando }
+  let buscando = false;
+  let semHistorico = false;
+  async function buscarHistorico() {
+    if (buscando || (historico && Date.now() - historico.quando < 10 * Regras.MINUTO)) return;
+    buscando = true;
+    const { token } = estado;
+    try {
+      const r = await chamar('tarefas_sincronizar', { p_token: token, p_cursor: 0, p_mudancas: [] });
+      if (r.erro) throw new Error('servidor');
+      if (token === estado.token) historico = { registros: r.registros, quando: Date.now() };
+      semHistorico = false;
+    } catch (e) {
+      semHistorico = true;
+    }
+    avisar();
+    setTimeout(() => { buscando = false; }, semHistorico ? 30000 : 0); // sem internet, espera um pouco para tentar de novo
+  }
+  // Tudo o que já passou pela conta, inclusive o que foi excluído.
+  function tudo() {
+    const saida = { tarefas: [], pessoas: [], feitas: new Set(), puladas: new Set() };
+    const registros = Object.assign({}, estado.registros);
+    for (const x of historico ? historico.registros : []) if (!registros[x.id] || x.em > registros[x.id].em) registros[x.id] = x;
+    for (const [id, { dados, em }] of Object.entries(registros)) {
+      if (dados.k === 'tarefa') saida.tarefas.push(Object.assign({}, dados, { id, em }));
+      if (dados.k === 'pessoa') saida.pessoas.push(Object.assign({}, dados, { id, em }));
+      if (dados.k === 'feita' && dados.feita) { saida.feitas.add(id); if (dados.pulada) saida.puladas.add(id); }
+    }
+    return saida;
+  }
+
+  // Quando a pessoa usou o app pela última vez, em qualquer aparelho. Quem volta depois de dias sem usar fica marcado
+  // como "volta" e só sai disso quando escolhe o que fica para hoje: até lá, mexer em outra coisa não conta.
+  function usoDeAgora() {
+    const hoje = Regras.dataDe(Date.now());
+    const l = listas();
+    const novo = Regras.emVolta(l, hoje) ? { k: 'uso', dia: l.uso, volta: true } : { k: 'uso', dia: hoje };
+    return JSON.stringify(novo) === JSON.stringify(guardado('uso')) ? null : { id: 'uso', dados: novo };
+  }
+  function usou() {
+    const uso = usoDeAgora();
+    if (uso) gravar([uso]);
   }
 
   // mudancas: [{ id, dados }]
   function gravar(mudancas) {
+    const uso = mudancas.some((m) => m.id === 'uso') ? null : usoDeAgora();
+    if (uso && uso.dados.volta) mudancas = [uso, ...mudancas];
     if (nativo) {
       nativo.gravar(JSON.stringify(mudancas));
       estado = ler();
@@ -191,6 +249,7 @@ const Dados = (() => {
       alterar((e) => {
         // Entrou outra conta neste navegador: não mistura as tarefas.
         if (e.usuario && e.usuario !== r.usuario) Object.assign(e, vazio());
+        historico = null;
         e.token = r.token;
         e.usuario = r.usuario;
         e.cursor = 0;
@@ -201,6 +260,7 @@ const Dados = (() => {
 
   function sair() {
     const token = estado.token;
+    historico = null;
     if (nativo) {
       nativo.sair();
       estado = ler();
@@ -237,7 +297,9 @@ const Dados = (() => {
 
   return {
     nativo: !!nativo,
-    iniciar, listas, gravar, sincronizar, sair,
+    iniciar, listas, gravar, usou, sincronizar, sair, buscarHistorico, tudo,
+    get historicoDe() { return historico ? historico.quando : 0; },
+    get semHistorico() { return semHistorico; },
     aoMudar: (f) => ouvintes.push(f),
     temConta: async () => (await chamar('tarefas_situacao', {})).tem_conta,
     entrar: (u, s) => abrirSessao('tarefas_entrar', u, s),
@@ -263,5 +325,12 @@ const Dados = (() => {
     trocarToque: (qual) => nativo.trocarToque(qual),
     toquePadrao: (qual) => { nativo.toquePadrao(qual); estado = ler(); },
     testarAlarme: (qual) => nativo.testar(qual),
+    get temAtalho() { return !!estado.temAtalho; }, // o "Anotar" na tela inicial do celular
+    get oferecerAtalho() { return !!estado.oferecerAtalho; },
+    criarAtalho: () => nativo.criarAtalho(),
+    // A tela que aparece por cima do bloqueio para responder: { parada } ou { cobrar: id }. Null no resto do app.
+    resposta: nativo && nativo.resposta ? JSON.parse(nativo.resposta()) : null,
+    fecharResposta: () => nativo.fecharResposta(),
+    pintar: (cor) => nativo.pintar(cor), // o fundo atrás das barras do celular
   };
 })();
