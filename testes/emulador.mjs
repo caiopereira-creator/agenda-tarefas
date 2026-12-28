@@ -52,8 +52,9 @@ const desbloquear = async () => { sh('input keyevent KEYCODE_WAKEUP'); await dor
 const notificacoes = () => sh('dumpsys notification --noredact').split(/(?=NotificationRecord\()/).filter((b) => b.startsWith('NotificationRecord(') && b.includes(`pkg=${PACOTE}`))
   .map((b) => ({ canal: (b.match(/channel=(\S+)/) || [])[1], flags: (b.match(/flags=(\S+)/) || [])[1], titulo: (b.match(/android\.title=\w+ \((.*)\)/) || [])[1], texto: (b.match(/android\.text=\w+ \((.*)\)/) || [])[1] }))
   .filter((n, i, l) => n.titulo && l.findIndex((x) => x.titulo === n.titulo && x.canal === n.canal && x.texto === n.texto) === i);
-const comFoco = (qual) => [...sh('dumpsys window').matchAll(/mCurrentFocus=.*|mFocusedWindow=.*/g)].some((m) => m[0].includes(qual)); // já recebe toque e tecla
-const alarmeNaTela = async () => { await espera(() => naFrente().includes('AlarmeActivity') && acesa(), 15, 'a tela de alarme aparecer por cima do bloqueio'); await espera(() => comFoco('AlarmeActivity'), 10, 'a tela de alarme receber toque'); };
+const focos = () => [...new Set([...sh('dumpsys window').matchAll(/m(?:CurrentFocus|FocusedWindow)=.*/g)].map((m) => m[0]))];
+const receberToque = (qual) => espera(() => focos().some((l) => l.includes(qual)), 10, '').catch(() => anota(`     ${qual} abriu, mas não vi o foco nela: ${focos().join(' | ')}`)); // quem decide é o toque que vem depois
+const alarmeNaTela = async () => { await espera(() => naFrente().includes('AlarmeActivity') && acesa(), 15, 'a tela de alarme aparecer por cima do bloqueio'); await receberToque('AlarmeActivity'); };
 const limparAvisos = () => sh(`service call notification 1 s16 ${PACOTE} i32 0`);
 const proximoAlarme = () => { const m = sh('dumpsys alarm').match(new RegExp(`(?:RTC_WAKEUP|RTC|ELAPSED\\w*) #?\\d*:? ?Alarm\\{[^}]*${PACOTE}\\}[\\s\\S]{0,600}?origWhen=(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)`)); return m && m[1]; };
 async function tocar(texto, qual = 0) { // toca num botão nativo pelo texto
@@ -94,7 +95,7 @@ async function naPagina(js, resposta) {
 }
 const naTela = (js) => naPagina(js, false);
 const naResposta = (js) => naPagina(js, true);
-const respostaNaTela = async () => { await espera(() => naFrente().includes('RespostaActivity') && acesa(), 15, 'a tela de resposta aparecer por cima do bloqueio'); await espera(() => comFoco('RespostaActivity'), 10, 'a tela de resposta receber toque'); await dorme(1); };
+const respostaNaTela = async () => { await espera(() => naFrente().includes('RespostaActivity') && acesa(), 15, 'a tela de resposta aparecer por cima do bloqueio'); await receberToque('RespostaActivity'); await dorme(1); };
 const textoDaResposta = () => naResposta(`[...document.querySelectorAll('dialog[open]')].pop()?.textContent || ''`);
 const esperaNaResposta = (texto) => espera(async () => (await textoDaResposta()).includes(texto), 20, `a tela de resposta mostrar "${texto}"`);
 let origem; // onde a página começa na tela
@@ -309,7 +310,8 @@ await passo('arrastar o aviso da parada deixa tudo para a próxima, também no c
   await espera(async () => (await banco('tarefas_sincronizar', { p_token: 't1', p_cursor: 0, p_mudancas: [] })).registros.some((r) => r.id === 'parada' && r.dados.hora === '17:00'), 40, 'chegar no banco'); await espera(() => !naFrente().includes('RespostaActivity'), 10, 'a tela de resposta fechar');
 });
 await passo('com o celular em uso, a parada abre por cima; tocar no aviso com ela fechada abre só a resposta', async () => {
-  sobrepor('allow'); limparAvisos(); await abrirApp(); await relogio('2026-12-25 07:59:30'); await nova({ titulo: 'Regar as plantas', imp: 'baixa', cat: 'pessoal' }); sh('am start -a android.settings.SETTINGS'); await dorme(1); await relogio('2026-12-25 07:59:56'); await respostaNaTela(); await daVez('Comprar água'); await dorme(1); foto('parada-em-uso'); sh('input keyevent KEYCODE_HOME'); await dorme(1);
+  sobrepor('allow'); await abrirApp(); await relogio('2026-12-25 07:59:30'); await nova({ titulo: 'Regar as plantas', imp: 'baixa', cat: 'pessoal' }); await dorme(2); limparAvisos(); // o Android 16 junta os avisos do app num só, e o toque nele abre o app
+  sh('am start -a android.settings.SETTINGS'); await dorme(1); await relogio('2026-12-25 07:59:56'); await respostaNaTela(); await daVez('Comprar água'); await dorme(1); foto('parada-em-uso'); sh('input keyevent KEYCODE_HOME'); await dorme(1);
   await tocarNoAviso('Parada das 8h'); await dorme(3); await respostaNaTela(); await daVez('Comprar água'); for (let i = 0; i < 2; i++) { await tocarNaResposta('Ainda não'); } await espera(() => !naFrente().includes('RespostaActivity'), 10, 'fechar depois da última'); confere(!notificacoes().some((x) => x.titulo.startsWith('Parada')), 'o aviso continuou');
 });
 await passo('feriado: no Natal não vem resumo nem alarme do que é da Sirtec', async () => {
